@@ -4,16 +4,19 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PTE Studio — AI Exam Coach & Predictive Pacing Platform</title>
+  <!-- Preconnect to CDNs & Fonts for fastest possible initial load -->
+  <link rel="preconnect" href="https://cdn.tailwindcss.com" crossorigin />
+  <link rel="preconnect" href="https://unpkg.com" crossorigin />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- React 18 & Babel Standalone for zero-build GitHub Pages deployment -->
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-  <!-- Google Fonts: Be Vietnam Pro -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet" />
+  <!-- Google Fonts: Be Vietnam Pro (non-blocking display=swap) -->
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     @font-face {
       font-family: 'AgradirRegular';
@@ -933,36 +936,61 @@
       // 5-SECOND COUNTDOWN, TASK TIMER & MICROPHONE CAPTURE HANDLERS
       // ============================================================================
       useEffect(() => {
-        if (!activePractice || activePractice.submitted) return;
-        if (prepCountdown > 0) {
-          const timer = setTimeout(() => {
-            setPrepCountdown((c) => c - 1);
-          }, 1000);
-          return () => clearTimeout(timer);
-        } else if (!activePractice.isCounting) {
-          setActivePractice((prev) => (prev ? { ...prev, isCounting: true } : prev));
+        // Pre-warm browser voice registry immediately on mount for zero-latency playback
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          try {
+            window.speechSynthesis.getVoices();
+          } catch (e) {}
         }
-      }, [activePractice, prepCountdown]);
-
-      useEffect(() => {
-        if (!activePractice || !activePractice.isCounting || activePractice.submitted) return;
-        const interval = setInterval(() => {
-          setElapsedSeconds((s) => s + 1);
-        }, 1000);
-        return () => clearInterval(interval);
-      }, [activePractice]);
-
-      useEffect(() => {
-        if (recordingStatus !== 'recording') return;
-        const interval = setInterval(() => {
-          setRecordingSeconds((s) => s + 1);
-        }, 1000);
-        return () => clearInterval(interval);
-      }, [recordingStatus]);
-
-      useEffect(() => {
         return () => stopAllAudio();
       }, []);
+
+      // Persist session state automatically to localStorage & cookies
+      useEffect(() => {
+        saveSessionState({
+          onboarded,
+          onboardingStep,
+          studentName,
+          diagIndex,
+          diagAnswers,
+          estimatedScore,
+          selectedGoal,
+          testDate,
+          activeTab,
+          completedOverviewIds,
+          completedStage2Videos,
+          stage2TypeCursor,
+          stage2UnlockedManual,
+          videoUrls,
+          accentProfile,
+          messages,
+          seenQuestionIds,
+          activePractice,
+          elapsedSeconds,
+          practiceHistory,
+        });
+      }, [
+        onboarded,
+        onboardingStep,
+        studentName,
+        diagIndex,
+        diagAnswers,
+        estimatedScore,
+        selectedGoal,
+        testDate,
+        activeTab,
+        completedOverviewIds,
+        completedStage2Videos,
+        stage2TypeCursor,
+        stage2UnlockedManual,
+        videoUrls,
+        accentProfile,
+        messages,
+        seenQuestionIds,
+        activePractice,
+        elapsedSeconds,
+        practiceHistory,
+      ]);
 
       // Automatically jump to newly added study flow steps or newly launched practice items
       useEffect(() => {
@@ -1480,7 +1508,8 @@ Keep answers concise, helpful, encouraging, and strictly relevant to PTE Academi
             const apiKey = '';
             const ttsUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`;
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 1800);
+            // Ultra-fast 600ms cutoff so GitHub Pages / offline environments never stall
+            const timeoutId = setTimeout(() => controller.abort(), 600);
             const res = await fetch(ttsUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -1528,6 +1557,37 @@ Keep answers concise, helpful, encouraging, and strictly relevant to PTE Academi
         const cleanBaseUrl = (elevenLabsBaseUrl || 'https://api.elevenlabs.io').trim().replace(/\/+$/, '');
         const cacheKey = `${cleanBaseUrl}::${trimmedVoiceId}::${activeAccentConfig.id}::${cleanText}`;
 
+        // Pre-warm next question audio in background when available
+        const prefetchAudioClip = (upcomingText) => {
+          if (!upcomingText) return;
+          const cleanUpcoming = upcomingText.replace(/\[BEEP\]/gi, '').trim();
+          const upcomingCacheKey = `${cleanBaseUrl}::${trimmedVoiceId}::${activeAccentConfig.id}::${cleanUpcoming}`;
+          if (audioCacheRef.current.has(upcomingCacheKey)) return;
+          const apiKey = '';
+          fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: `Speak clearly using a ${activeAccentConfig.styleHint} accent: ${cleanUpcoming}` }] }],
+              generationConfig: {
+                responseModalities: ['AUDIO'],
+                speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: activeAccentConfig.geminiVoice } } },
+              },
+            }),
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => {
+              const b64 = d?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+              if (b64) audioCacheRef.current.set(upcomingCacheKey, pcmToWavUrl(b64, 24000));
+            })
+            .catch(() => {});
+        };
+
+        // Trigger silent background pre-fetch for upcoming diagnostic/practice audio
+        if (PLACEMENT_QUESTIONS[diagIndex + 1]?.audioScript) {
+          prefetchAudioClip(PLACEMENT_QUESTIONS[diagIndex + 1].audioScript);
+        }
+
         if (!trimmedKey) {
           if (audioCacheRef.current.has(cacheKey)) {
             setVoiceStatus(`${activeAccentConfig.label} Cached (Loading...)`);
@@ -1538,7 +1598,7 @@ Keep answers concise, helpful, encouraging, and strictly relevant to PTE Academi
             );
             if (playedCached) return;
           }
-          setVoiceStatus(`${activeAccentConfig.label} (Loading...)`);
+          setVoiceStatus(`${activeAccentConfig.label} Neural (Loading...)`);
           const playedGemini = await playGeminiNativeNeuralAudio();
           if (!playedGemini) {
             playNaturalBrowserSpeech();
