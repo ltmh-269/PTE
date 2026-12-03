@@ -1175,6 +1175,7 @@
 
         const playGeminiNativeNeuralAudio = async () => {
           if (!speechLockRef.current) return false;
+          const apiKey = geminiUserKey.trim() || '';
           if (audioCacheRef.current.has(cacheKey)) {
             const cachedUrl = audioCacheRef.current.get(cacheKey);
             const playedCached = await playBlobUrl(
@@ -1188,7 +1189,7 @@
           if (inFlightAudioRef.current.has(cacheKey)) {
             const awaitedUrl = await Promise.race([
               inFlightAudioRef.current.get(cacheKey),
-              new Promise((r) => setTimeout(() => r(null), 650)),
+              new Promise((r) => setTimeout(() => r(null), 500)),
             ]);
             if (awaitedUrl && speechLockRef.current) {
               const playedPre = await playBlobUrl(
@@ -1200,10 +1201,9 @@
             }
           }
           try {
-            const apiKey = geminiUserKey.trim() || '';
             const ttsUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`;
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 1400);
+            const timeoutId = setTimeout(() => controller.abort(), 1100);
             const res = await fetch(ttsUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -1242,22 +1242,6 @@
               );
               if (playedWav) return true;
             }
-          } catch (e) {}
-          return false;
-        };
-
-        const playPublicNeuralFallback = async () => {
-          if (!speechLockRef.current) return false;
-          const streamVoice =
-            activeAccentConfig.region === 'UK'
-              ? 'Brian'
-              : activeAccentConfig.region === 'AU'
-              ? 'Russell'
-              : 'Joanna';
-          try {
-            const url = `https://api.streamelements.com/kappa/v2/speech?voice=${streamVoice}&text=${encodeURIComponent(cleanText)}`;
-            const playedStream = await playBlobUrl(url, 'Playing Audio', false);
-            if (playedStream) return true;
           } catch (e) {}
           return false;
         };
@@ -1312,21 +1296,29 @@
           }
         }
 
-        // Built-in Gemini Native Neural TTS (works in preview & when key is set)
+        // Gemini Native Neural TTS (uses injected preview key or user key)
         setVoiceStatus('Loading...');
         const playedGemini = await playGeminiNativeNeuralAudio();
         if (playedGemini) return;
 
-        // Public Cloud Neural TTS (US / UK / AU human voices for GitHub Pages without API keys)
-        const playedCloudNeural = await playPublicNeuralFallback();
-        if (playedCloudNeural) return;
-
-        // Smart US / UK / AU Neural Browser Voice Selection
+        // Reliable Zero-Error Multi-Accent Browser Voice (US / UK / AU)
         if (typeof window !== 'undefined' && 'speechSynthesis' in window && speechLockRef.current) {
           try {
             window.speechSynthesis.cancel();
+            await new Promise((r) => setTimeout(r, 25));
+            if (!speechLockRef.current) return;
+
+            let voices = window.speechSynthesis.getVoices();
+            if (!voices || voices.length === 0) {
+              await new Promise((resolve) => {
+                const done = () => resolve();
+                window.speechSynthesis.onvoiceschanged = done;
+                setTimeout(done, 250);
+              });
+              voices = window.speechSynthesis.getVoices();
+            }
+
             const utter = new SpeechSynthesisUtterance(cleanText);
-            const voices = window.speechSynthesis.getVoices();
             let preferred = null;
             if (activeAccentConfig.region === 'UK') {
               preferred =
@@ -1373,6 +1365,7 @@
               finishPlayback();
             };
 
+            window.speechSynthesis.resume();
             window.speechSynthesis.speak(utter);
             return;
           } catch (e) {}
