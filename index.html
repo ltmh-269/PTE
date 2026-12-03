@@ -50,41 +50,62 @@
     const { useState, useEffect, useRef } = React;
 
     // ============================================================================
-    // COOKIE & LOCALSTORAGE SESSION PERSISTENCE HELPERS
+    // PER-USER ACCOUNT STORAGE & SESSION HELPERS
     // ============================================================================
-    const SESSION_STORAGE_KEY = 'pte_studio_session_v4';
-    const COOKIE_NAME = 'pte_studio_state';
+    const ACCOUNTS_INDEX_KEY = 'pte_studio_accounts_v5';
+    const ACTIVE_USER_COOKIE = 'pte_studio_active_user';
 
-    function saveSessionState(stateObj) {
+    function slugifyUser(name) {
+      return (name || 'guest').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'guest';
+    }
+
+    function getSavedAccountsList() {
       try {
-        const serialized = JSON.stringify(stateObj);
-        localStorage.setItem(SESSION_STORAGE_KEY, serialized);
-        const compact = JSON.stringify({
-          onboarded: stateObj.onboarded,
-          onboardingStep: stateObj.onboardingStep,
-          studentName: stateObj.studentName,
-          estimatedScore: stateObj.estimatedScore,
-          selectedGoal: stateObj.selectedGoal,
-          testDate: stateObj.testDate,
-          completedOverviewIds: stateObj.completedOverviewIds,
-          completedStage2Videos: stateObj.completedStage2Videos,
-          stage2TypeCursor: stateObj.stage2TypeCursor,
-          stage2UnlockedManual: stateObj.stage2UnlockedManual,
-          seenQuestionIds: stateObj.seenQuestionIds,
-          accentProfile: stateObj.accentProfile,
-        });
-        document.cookie = `${COOKIE_NAME}=${encodeURIComponent(compact)}; path=/; max-age=2592000; SameSite=Lax`;
+        const raw = localStorage.getItem(ACCOUNTS_INDEX_KEY);
+        return raw ? JSON.parse(raw) : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function saveUserProfileState(username, stateObj) {
+      try {
+        const slug = slugifyUser(username);
+        localStorage.setItem(`pte_studio_user_${slug}`, JSON.stringify(stateObj));
+        const existing = getSavedAccountsList();
+        const filtered = existing.filter((a) => a.slug !== slug);
+        const updated = [
+          {
+            slug,
+            name: username.trim() || 'Student',
+            goal: stateObj.selectedGoal || 'proficient',
+            score: stateObj.estimatedScore || 64,
+            updatedAt: new Date().toLocaleDateString(),
+          },
+          ...filtered,
+        ].slice(0, 8);
+        localStorage.setItem(ACCOUNTS_INDEX_KEY, JSON.stringify(updated));
+        document.cookie = `${ACTIVE_USER_COOKIE}=${encodeURIComponent(username.trim())}; path=/; max-age=2592000; SameSite=Lax`;
       } catch (e) {}
     }
 
-    function loadSessionState() {
+    function loadUserProfileState(username) {
       try {
-        const ls = localStorage.getItem(SESSION_STORAGE_KEY);
-        if (ls) return JSON.parse(ls);
-        const match = document.cookie.match(new RegExp('(^| )' + COOKIE_NAME + '=([^;]+)'));
-        if (match) return JSON.parse(decodeURIComponent(match[2]));
-      } catch (e) {}
-      return null;
+        const slug = slugifyUser(username);
+        const raw = localStorage.getItem(`pte_studio_user_${slug}`);
+        return raw ? JSON.parse(raw) : null;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function getCookieActiveUser() {
+      try {
+        const match = document.cookie.match(new RegExp('(^| )' + ACTIVE_USER_COOKIE + '=([^;]+)'));
+        return match ? decodeURIComponent(match[2]) : '';
+      } catch (e) {
+        return '';
+      }
     }
 
     // ============================================================================
@@ -118,6 +139,12 @@
             <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
             <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
             <line x1="12" y1="19" x2="12" y2="22" />
+          </>
+        ),
+        user: (
+          <>
+            <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
+            <circle cx="12" cy="7" r="4" />
           </>
         ),
         checkCircle: (
@@ -212,14 +239,14 @@
     }
 
     // ============================================================================
-    // STUDIO MULTI-ACCENT VOICE PROFILES (US, UK, AU)
+    // ELEVENLABS & NEURAL MULTI-ACCENT PROFILES (US, UK, AUSTRALIA)
     // ============================================================================
     const STUDIO_ACCENT_PROFILES = [
-      { id: 'US_AOEDE', label: 'US • Aoede', region: 'US', lang: 'en-US', geminiVoice: 'Aoede', elevenId: '21m00Tcm4TlvDq8ikWAM', styleHint: 'warm American' },
-      { id: 'UK_CHARON', label: 'UK • Charon', region: 'UK', lang: 'en-GB', geminiVoice: 'Charon', elevenId: 'onwK4e9ZLuTAKqWW03F9', styleHint: 'clear British' },
-      { id: 'AU_FENRIR', label: 'AU • Fenrir', region: 'AU', lang: 'en-AU', geminiVoice: 'Fenrir', elevenId: 'IKne3meq5aSn9XLyUdCD', styleHint: 'natural Australian' },
-      { id: 'US_PUCK', label: 'US • Puck', region: 'US', lang: 'en-US', geminiVoice: 'Puck', elevenId: '29vD33N1CtxCmqQRPOHJ', styleHint: 'crisp American' },
-      { id: 'UK_KORE', label: 'UK • Kore', region: 'UK', lang: 'en-GB', geminiVoice: 'Kore', elevenId: 'XB0fDUnXU5powFXDhCwa', styleHint: 'articulate British' },
+      { id: 'US_1', region: 'US', lang: 'en-US', elevenId: '21m00Tcm4TlvDq8ikWAM', neuralCode: 'en_us_006', geminiVoice: 'Aoede', styleHint: 'warm American' },
+      { id: 'UK_1', region: 'UK', lang: 'en-GB', elevenId: 'onwK4e9ZLuTAKqWW03F9', neuralCode: 'en_uk_001', geminiVoice: 'Charon', styleHint: 'clear British' },
+      { id: 'AU_1', region: 'AU', lang: 'en-AU', elevenId: 'IKne3meq5aSn9XLyUdCD', neuralCode: 'en_au_001', geminiVoice: 'Fenrir', styleHint: 'natural Australian' },
+      { id: 'US_2', region: 'US', lang: 'en-US', elevenId: '29vD33N1CtxCmqQRPOHJ', neuralCode: 'en_us_009', geminiVoice: 'Puck', styleHint: 'crisp American' },
+      { id: 'UK_2', region: 'UK', lang: 'en-GB', elevenId: 'XB0fDUnXU5powFXDhCwa', neuralCode: 'en_uk_003', geminiVoice: 'Kore', styleHint: 'articulate British' },
     ];
 
     // ============================================================================
@@ -272,6 +299,7 @@
         prompt: 'Select the most academically appropriate word to complete the sentence:\n"Rapid urbanization has placed unprecedented ______ on municipal water infrastructure across coastal megacities."',
         options: ['strain', 'strenuous', 'straining', 'strained'],
         answer: 0,
+        explanation: '"Strain" functions as an uncountable noun meaning pressure or demand, matching the adjective "unprecedented".',
       },
       {
         id: 'diag-2',
@@ -280,6 +308,7 @@
         prompt: 'Choose the best word for the blank:\n"Although the initial clinical trial yielded promising results, researchers cautioned that larger longitudinal studies are needed to ______ the findings."',
         options: ['corroborate', 'fluctuate', 'alleviate', 'deteriorate'],
         answer: 0,
+        explanation: '"Corroborate" means to confirm or give support to research findings.',
       },
       {
         id: 'diag-3',
@@ -289,6 +318,7 @@
         prompt: 'Listen to the short lecture excerpt. What is identified as the main obstacle to replacing fossil fuels completely?',
         options: ['High manufacturing cost of solar panels', 'Grid intermittency', 'Lack of government subsidies', 'Shortage of lithium'],
         answer: 1,
+        explanation: 'The speaker explicitly states that "grid intermittency remains the primary bottleneck".',
       },
       {
         id: 'diag-4',
@@ -298,6 +328,7 @@
         prompt: 'Listen to the recording and choose the word that best replaces the final beep:',
         options: ['bibliography', 'hypothesis', 'microscope', 'curriculum'],
         answer: 0,
+        explanation: 'In academic writing, external citations are listed in the final "bibliography".',
       },
       {
         id: 'diag-5',
@@ -306,6 +337,7 @@
         prompt: 'Which transition phrase best connects these two sentences?\n"Global semiconductor demand surged by 24% in Q3. ______, lead times for automotive microcontrollers stretched beyond forty weeks."',
         options: ['Consequently', 'Nevertheless', 'Conversely', 'Alternatively'],
         answer: 0,
+        explanation: '"Consequently" expresses a direct cause-and-effect relationship between surging demand and longer lead times.',
       },
       {
         id: 'diag-6',
@@ -319,6 +351,7 @@
           'Include personal opinions and rhetorical questions',
         ],
         answer: 0,
+        explanation: 'Summarize Written Text must be written as ONE single grammatically complete sentence between 5 and 75 words.',
       },
       {
         id: 'diag-7',
@@ -332,6 +365,7 @@
           'Using clear word stress on content words',
         ],
         answer: 0,
+        explanation: 'Pearson AI penalizes hesitations and false starts heavily under Oral Fluency; a microphone auto-stops after 3 seconds of silence.',
       },
       {
         id: 'diag-8',
@@ -345,6 +379,7 @@
           '15 seconds to prepare and 60 seconds to speak',
         ],
         answer: 0,
+        explanation: 'Summarize Group Discussion gives 10 seconds to prepare and 120 seconds (2 minutes) to synthesize the speakers’ viewpoints.',
       },
       {
         id: 'diag-9',
@@ -358,6 +393,7 @@
           'Because you are penalized for reading the whole text',
         ],
         answer: 0,
+        explanation: 'Reading has an overall section timer; spending too long on Reorder Paragraphs starves Drag & Drop Fill in the Blanks.',
       },
       {
         id: 'diag-10',
@@ -371,14 +407,11 @@
           'Spend 10 seconds total on all three',
         ],
         answer: 0,
+        explanation: 'Write From Dictation contributes huge points to both Listening and Writing; dividing remaining time (~1 min + 1.5 min + 1.5 min) maximizes word accuracy.',
       },
     ];
 
-    // ============================================================================
-    // NON-REPEATING MULTI-TASK QUESTION BANK (STAGE 1 EASY + STAGE 2 ALL TYPES)
-    // ============================================================================
     const QUESTION_BANK = [
-      // --- STAGE 1: EASY FOUNDATIONAL QUESTIONS (DAYS 1-2) ---
       {
         id: 'q-asq-1',
         typeId: 'ASQ',
@@ -388,7 +421,6 @@
         prompt: 'Listen to the question and give a short, direct answer (1–3 words).',
         audioText: 'What do we call the frozen water that falls from clouds in winter?',
         modelAnswer: 'Snow',
-        acceptableAnswers: ['snow', 'snowflake', 'snowfall'],
         stepByStep: [
           'Identify the key nouns: "frozen water", "clouds", "winter".',
           'Respond immediately within 1–2 seconds of the beep without filler words.',
@@ -404,40 +436,9 @@
         prompt: 'Listen to the question and give a short, direct answer (1–3 words).',
         audioText: 'What instrument is used by doctors to listen to a patient’s heartbeat?',
         modelAnswer: 'Stethoscope',
-        acceptableAnswers: ['stethoscope', 'a stethoscope'],
         stepByStep: [
           'Focus on "doctors" and "listen to a heartbeat".',
           'Answer clearly and concisely: "A stethoscope" or "Stethoscope".',
-        ],
-      },
-      {
-        id: 'q-asq-3',
-        typeId: 'ASQ',
-        stage: 1,
-        difficulty: 'easy',
-        mode: 'speaking',
-        prompt: 'Listen to the question and give a short, direct answer (1–3 words).',
-        audioText: 'What do we call a period of one hundred years?',
-        modelAnswer: 'Century',
-        acceptableAnswers: ['century', 'a century'],
-        stepByStep: [
-          'Listen for the number "one hundred years".',
-          'Respond immediately: "A century" or "Century".',
-        ],
-      },
-      {
-        id: 'q-asq-4',
-        typeId: 'ASQ',
-        stage: 1,
-        difficulty: 'easy',
-        mode: 'speaking',
-        prompt: 'Listen to the question and give a short, direct answer (1–3 words).',
-        audioText: 'Which organ in the human body pumps blood through the circulatory system?',
-        modelAnswer: 'Heart',
-        acceptableAnswers: ['heart', 'the heart'],
-        stepByStep: [
-          'Listen for "organ", "pumps blood", "circulatory system".',
-          'Answer directly: "The heart" or "Heart".',
         ],
       },
       {
@@ -468,33 +469,6 @@
         ],
       },
       {
-        id: 'q-mcqs-r-2',
-        typeId: 'MCQ_S_R',
-        stage: 1,
-        difficulty: 'easy',
-        mode: 'mcq_single',
-        passage:
-          'Dendrochronology allows climatologists to reconstruct centuries of regional rainfall patterns by measuring the width of annual growth rings in ancient trees. Wider rings typically correspond to wet, favorable growing seasons, whereas narrow, tightly spaced rings indicate prolonged droughts or unseasonably cold temperatures.',
-        prompt: 'What do narrow growth rings in ancient trees most commonly signify?',
-        options: [
-          'Periods of heavy monsoon rainfall',
-          'Extended drought or unusually cold conditions',
-          'Rapid soil mineral enrichment',
-          'Frequent forest fires during spring',
-        ],
-        correctIndex: 1,
-        whyWrongMap: {
-          0: 'Wet seasons produce wider rings, not narrow ones.',
-          2: 'Soil mineral enrichment is not mentioned in the passage.',
-          3: 'Forest fires are not discussed in the text.',
-        },
-        stepByStep: [
-          'Locate the keyword "narrow" in the final sentence.',
-          'Read directly after: "narrow, tightly spaced rings indicate prolonged droughts or unseasonably cold temperatures."',
-          'Select Option B immediately.',
-        ],
-      },
-      {
         id: 'q-smw-1',
         typeId: 'SMW',
         stage: 1,
@@ -515,75 +489,6 @@
           'Select "field" immediately when the audio ends to save Listening time.',
         ],
       },
-      {
-        id: 'q-smw-2',
-        typeId: 'SMW',
-        stage: 1,
-        difficulty: 'easy',
-        mode: 'mcq_single',
-        audioText:
-          'Because lithium-ion batteries gradually lose capacity after hundreds of charging cycles, engineers are developing solid-state alternatives that offer faster charging speeds and a significantly longer [BEEP].',
-        prompt: 'Select the missing word or phrase that completes the recording:',
-        options: ['lifespan', 'weight', 'voltage drop', 'manufacturing delay'],
-        correctIndex: 0,
-        whyWrongMap: {
-          1: 'Longer weight is ungrammatical and contradicts battery improvement.',
-          2: 'Voltage drop is a defect, whereas the sentence highlights a positive benefit.',
-          3: 'Manufacturing delay contradicts the advantages listed.',
-        },
-        stepByStep: [
-          'Notice the parallel positive comparison: "faster charging speeds and a significantly longer ___".',
-          'Choose "lifespan" as the logical contrast to losing capacity over cycles.',
-        ],
-      },
-      {
-        id: 'q-hiw-1',
-        typeId: 'HIW',
-        stage: 1,
-        difficulty: 'easy',
-        mode: 'hiw',
-        audioText:
-          'Modern urban planners increasingly prioritize walkable neighborhoods because reducing daily car commutes lowers carbon emissions and strengthens local retail economies.',
-        transcriptWords: [
-          'Modern', 'urban', 'planners', 'rarely', 'prioritize', 'walkable', 'neighborhoods',
-          'because', 'increasing', 'daily', 'car', 'commutes', 'lowers', 'carbon',
-          'emissions', 'and', 'weakens', 'local', 'retail', 'economies.'
-        ],
-        incorrectIndices: [3, 8, 16],
-        stepByStep: [
-          'Move your cursor word-by-word in sync with the speaker’s voice.',
-          'Click only words that differ from the spoken audio: "rarely" (spoken: increasingly), "increasing" (spoken: reducing), and "weakens" (spoken: strengthens).',
-          'Avoid guessing—wrong clicks carry negative marking in Highlight Incorrect Words.',
-        ],
-      },
-      {
-        id: 'q-mcqs-l-1',
-        typeId: 'MCQ_S_L',
-        stage: 1,
-        difficulty: 'easy',
-        mode: 'mcq_single',
-        audioText:
-          'Although deep-ocean hydrothermal vents exist in complete darkness without sunlight for photosynthesis, thriving ecosystems of giant tube worms and blind crabs survive there by relying on chemosynthetic bacteria that convert dissolved hydrogen sulfide into organic energy.',
-        prompt: 'How do organisms near deep-ocean hydrothermal vents obtain energy without sunlight?',
-        options: [
-          'Through bacteria that convert hydrogen sulfide into energy',
-          'By migrating to shallow sunlit waters at night',
-          'By absorbing infrared radiation from lava flows',
-          'Through bioluminescent algae growing on crab shells',
-        ],
-        correctIndex: 0,
-        whyWrongMap: {
-          1: 'Deep-ocean vent species do not migrate to shallow waters.',
-          2: 'Infrared radiation is not mentioned.',
-          3: 'Algae require sunlight; the speaker specifies chemosynthetic bacteria.',
-        },
-        stepByStep: [
-          'Listen for the mechanism following "survive there by relying on...".',
-          'Match "chemosynthetic bacteria that convert dissolved hydrogen sulfide" to Option A.',
-        ],
-      },
-
-      // --- STAGE 2: ALL 22 CORE TASK TYPES ---
       {
         id: 'q-mcqm-r-1',
         typeId: 'MCQ_M_R',
@@ -640,6 +545,26 @@
           'Focus on confirmed outcomes after "Although critics initially feared...".',
           'Select Option B ("literacy rates climbed steadily") and Option C ("vital community education hubs").',
           'Avoid guessing uncertain options because Multiple Choice, Multiple Answers deducts points for wrong selections.',
+        ],
+      },
+      {
+        id: 'q-hiw-1',
+        typeId: 'HIW',
+        stage: 1,
+        difficulty: 'easy',
+        mode: 'hiw',
+        audioText:
+          'Modern urban planners increasingly prioritize walkable neighborhoods because reducing daily car commutes lowers carbon emissions and strengthens local retail economies.',
+        transcriptWords: [
+          'Modern', 'urban', 'planners', 'rarely', 'prioritize', 'walkable', 'neighborhoods',
+          'because', 'increasing', 'daily', 'car', 'commutes', 'lowers', 'carbon',
+          'emissions', 'and', 'weakens', 'local', 'retail', 'economies.'
+        ],
+        incorrectIndices: [3, 8, 16],
+        stepByStep: [
+          'Move your cursor word-by-word in sync with the speaker’s voice.',
+          'Click only words that differ from the spoken audio: "rarely" (spoken: increasingly), "increasing" (spoken: reducing), and "weakens" (spoken: strengthens).',
+          'Avoid guessing—wrong clicks carry negative marking in Highlight Incorrect Words.',
         ],
       },
       {
@@ -777,7 +702,7 @@
         mode: 'writing',
         passage:
           'Remote work has reshaped corporate real estate across major financial hubs. While companies save substantially on downtown office leases and employees gain flexibility by eliminating daily commutes, organizational psychologists warn that prolonged physical separation can weaken spontaneous collaboration and mentorship among junior staff. Consequently, many enterprises are adopting structured hybrid models that combine focused home days with intentional in-office teamwork.',
-        prompt: 'Read the passage below and summarize it using one sentence. Type your response in the box at the bottom of the screen. Your response will be judged on the quality of your writing and on how well your response presents the key points in the passage. You have 10 minutes to finish this task.',
+        prompt: 'Read the passage below and summarize it using one sentence. Type your response in the box at the bottom of the screen. Your response will be judged on the quality of your writing and on how well your response presents the key points in the passage. You have 10 minutes to finish this task. Your response will be judged on the quality of your writing and on how well your response presents the key points in the passage.',
         modelAnswer:
           'Although remote work reduces office lease costs and increases employee flexibility, it can hinder spontaneous collaboration and mentorship, prompting many companies to adopt structured hybrid work models.',
         stepByStep: [
@@ -787,67 +712,73 @@
         ],
       },
     ];
-
+// ... existing code ... -->
     // ============================================================================
     // MAIN APPLICATION COMPONENT
     // ============================================================================
     function App() {
-      const saved = useRef(loadSessionState()).current;
+      const initialCookieUser = useRef(getCookieActiveUser()).current;
+      const initialProfile = useRef(initialCookieUser ? loadUserProfileState(initialCookieUser) : null).current;
 
-      // --- ONBOARDING & PROFILE STATE (RESTORED FROM COOKIE / LOCALSTORAGE) ---
-      const [onboarded, setOnboarded] = useState(saved?.onboarded ?? false);
-      const [onboardingStep, setOnboardingStep] = useState(saved?.onboardingStep ?? 1);
-      const [studentName, setStudentName] = useState(saved?.studentName ?? 'Alex');
-      const [diagIndex, setDiagIndex] = useState(saved?.diagIndex ?? 0);
-      const [diagAnswers, setDiagAnswers] = useState(saved?.diagAnswers ?? {});
-      const [estimatedScore, setEstimatedScore] = useState(saved?.estimatedScore ?? 64);
-      const [selectedGoal, setSelectedGoal] = useState(saved?.selectedGoal ?? 'proficient');
+      // --- ACCOUNT & AUTHENTICATION STATE ---
+      const [isAuthenticated, setIsAuthenticated] = useState(Boolean(initialCookieUser));
+      const [loginInputName, setLoginInputName] = useState(initialCookieUser || '');
+      const [savedAccounts, setSavedAccounts] = useState(() => getSavedAccountsList());
+
+      // --- ONBOARDING & PROFILE STATE ---
+      const [onboarded, setOnboarded] = useState(initialProfile?.onboarded ?? false);
+      const [onboardingStep, setOnboardingStep] = useState(initialProfile?.onboardingStep ?? 1);
+      const [studentName, setStudentName] = useState(initialCookieUser || 'Alex');
+      const [diagIndex, setDiagIndex] = useState(initialProfile?.diagIndex ?? 0);
+      const [diagAnswers, setDiagAnswers] = useState(initialProfile?.diagAnswers ?? {});
+      const [estimatedScore, setEstimatedScore] = useState(initialProfile?.estimatedScore ?? 64);
+      const [selectedGoal, setSelectedGoal] = useState(initialProfile?.selectedGoal ?? 'proficient');
       const [testDate, setTestDate] = useState(() => {
-        if (saved?.testDate) return saved.testDate;
+        if (initialProfile?.testDate) return initialProfile.testDate;
         const d = new Date();
         d.setDate(d.getDate() + 45);
         return d.toISOString().split('T')[0];
       });
 
       // --- NAVIGATION & CURRICULUM STATE ---
-      const [activeTab, setActiveTab] = useState(saved?.activeTab ?? 'chat');
+      const [activeTab, setActiveTab] = useState(initialProfile?.activeTab ?? 'chat');
       const [roadmapSkillFilter, setRoadmapSkillFilter] = useState('All');
-      const [completedOverviewIds, setCompletedOverviewIds] = useState(saved?.completedOverviewIds ?? []);
-      const [completedStage2Videos, setCompletedStage2Videos] = useState(saved?.completedStage2Videos ?? []);
-      const [stage2TypeCursor, setStage2TypeCursor] = useState(saved?.stage2TypeCursor ?? 0);
-      const [stage2UnlockedManual, setStage2UnlockedManual] = useState(saved?.stage2UnlockedManual ?? false);
-      const [videoUrls, setVideoUrls] = useState(saved?.videoUrls ?? {});
+      const [completedOverviewIds, setCompletedOverviewIds] = useState(initialProfile?.completedOverviewIds ?? []);
+      const [completedStage2Videos, setCompletedStage2Videos] = useState(initialProfile?.completedStage2Videos ?? []);
+      const [stage2TypeCursor, setStage2TypeCursor] = useState(initialProfile?.stage2TypeCursor ?? 0);
+      const [stage2UnlockedManual, setStage2UnlockedManual] = useState(initialProfile?.stage2UnlockedManual ?? false);
+      const [videoUrls, setVideoUrls] = useState(initialProfile?.videoUrls ?? {});
       const [playingVideoModal, setPlayingVideoModal] = useState(null);
 
       // --- ELEVENLABS & MULTI-ACCENT STUDIO VOICE STATE ---
-      const [elevenLabsKey, setElevenLabsKey] = useState(saved?.elevenLabsKey ?? '');
-      const [geminiUserKey, setGeminiUserKey] = useState(saved?.geminiUserKey ?? '');
-      const [elevenLabsVoiceId, setElevenLabsVoiceId] = useState(saved?.elevenLabsVoiceId ?? '21m00Tcm4TlvDq8ikWAM');
+      const [elevenLabsKey, setElevenLabsKey] = useState(initialProfile?.elevenLabsKey ?? '');
+      const [geminiUserKey, setGeminiUserKey] = useState(initialProfile?.geminiUserKey ?? '');
       const [elevenLabsBaseUrl, setElevenLabsBaseUrl] = useState(
-        saved?.elevenLabsBaseUrl ?? 'https://api.elevenlabs.io'
+        initialProfile?.elevenLabsBaseUrl ?? 'https://api.elevenlabs.io'
       );
-      const [accentProfile, setAccentProfile] = useState(saved?.accentProfile ?? 'US_AOEDE');
-      const accentCycleRef = useRef(0);
-      const [voiceStatus, setVoiceStatus] = useState('Audio Ready');
+      const [currentAccentRegion, setCurrentAccentRegion] = useState('US');
+      const [voiceStatus, setVoiceStatus] = useState('Ready');
       const [isLoadingAudio, setIsLoadingAudio] = useState(false);
       const [isSpeakingAudio, setIsSpeakingAudio] = useState(false);
       const [audioProgress, setAudioProgress] = useState(0);
+      const [audioCurrentSec, setAudioCurrentSec] = useState(0);
+      const [audioTotalSec, setAudioTotalSec] = useState(0);
+      const [activeAudioText, setActiveAudioText] = useState('');
       const audioRef = useRef(null);
       const audioCacheRef = useRef(new Map());
-      const inFlightAudioRef = useRef(new Map());
       const speechLockRef = useRef(false);
       const audioProgressTimerRef = useRef(null);
 
       // --- CONVERSATIONAL COACH & PRACTICE SIMULATOR STATE ---
-      const [messages, setMessages] = useState(saved?.messages ?? []);
+      const [messages, setMessages] = useState(initialProfile?.messages ?? []);
       const [chatInput, setChatInput] = useState('');
       const [isChatLoading, setIsChatLoading] = useState(false);
-      const [seenQuestionIds, setSeenQuestionIds] = useState(saved?.seenQuestionIds ?? []);
-      const [activePractice, setActivePractice] = useState(saved?.activePractice ?? null);
+      const [seenQuestionIds, setSeenQuestionIds] = useState(initialProfile?.seenQuestionIds ?? []);
+      const [activePractice, setActivePractice] = useState(initialProfile?.activePractice ?? null);
       const [practiceLaunchTick, setPracticeLaunchTick] = useState(0);
       const [prepCountdown, setPrepCountdown] = useState(5);
       const [elapsedSeconds, setElapsedSeconds] = useState(0);
-      const [practiceHistory, setPracticeHistory] = useState(saved?.practiceHistory ?? []);
+      const [practiceHistory, setPracticeHistory] = useState(initialProfile?.practiceHistory ?? []);
 
       // --- INTERACTIVE QUESTION INPUT STATES ---
       const [selectedChoice, setSelectedChoice] = useState(null);
@@ -884,17 +815,17 @@
         Math.ceil((new Date(testDate).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24))
       );
 
-      // Persist state to Cookie + localStorage on every update
+      // Save per-user progress automatically when signed in
       useEffect(() => {
-        saveSessionState({
+        if (!isAuthenticated || !studentName.trim()) return;
+        saveUserProfileState(studentName, {
           onboarded,
           onboardingStep,
-          studentName,
-          diagIndex,
-          diagAnswers,
           estimatedScore,
           selectedGoal,
           testDate,
+          diagIndex,
+          diagAnswers,
           activeTab,
           completedOverviewIds,
           completedStage2Videos,
@@ -903,23 +834,23 @@
           videoUrls,
           elevenLabsKey,
           geminiUserKey,
-          elevenLabsVoiceId,
           elevenLabsBaseUrl,
-          accentProfile,
           messages,
           seenQuestionIds,
           activePractice,
           practiceHistory,
         });
+        setSavedAccounts(getSavedAccountsList());
       }, [
+        isAuthenticated,
+        studentName,
         onboarded,
         onboardingStep,
-        studentName,
-        diagIndex,
-        diagAnswers,
         estimatedScore,
         selectedGoal,
         testDate,
+        diagIndex,
+        diagAnswers,
         activeTab,
         completedOverviewIds,
         completedStage2Videos,
@@ -928,14 +859,70 @@
         videoUrls,
         elevenLabsKey,
         geminiUserKey,
-        elevenLabsVoiceId,
         elevenLabsBaseUrl,
-        accentProfile,
         messages,
         seenQuestionIds,
         activePractice,
         practiceHistory,
       ]);
+
+      // Account Login / Load Handler
+      const handleLoginUser = (rawName, forceFresh = false) => {
+        const cleanName = (rawName || '').trim() || 'Student';
+        stopAllAudio();
+        setStudentName(cleanName);
+        setIsAuthenticated(true);
+        document.cookie = `${ACTIVE_USER_COOKIE}=${encodeURIComponent(cleanName)}; path=/; max-age=2592000; SameSite=Lax`;
+
+        const existing = !forceFresh ? loadUserProfileState(cleanName) : null;
+        if (existing) {
+          setOnboarded(existing.onboarded ?? false);
+          setOnboardingStep(existing.onboardingStep ?? 1);
+          setDiagIndex(existing.diagIndex ?? 0);
+          setDiagAnswers(existing.diagAnswers ?? {});
+          setEstimatedScore(existing.estimatedScore ?? 64);
+          setSelectedGoal(existing.selectedGoal ?? 'proficient');
+          if (existing.testDate) setTestDate(existing.testDate);
+          setActiveTab(existing.activeTab ?? 'chat');
+          setCompletedOverviewIds(existing.completedOverviewIds ?? []);
+          setCompletedStage2Videos(existing.completedStage2Videos ?? []);
+          setStage2TypeCursor(existing.stage2TypeCursor ?? 0);
+          setStage2UnlockedManual(existing.stage2UnlockedManual ?? false);
+          setVideoUrls(existing.videoUrls ?? {});
+          if (existing.elevenLabsKey) setElevenLabsKey(existing.elevenLabsKey);
+          if (existing.geminiUserKey) setGeminiUserKey(existing.geminiUserKey);
+          setMessages(existing.messages ?? []);
+          setSeenQuestionIds(existing.seenQuestionIds ?? []);
+          setActivePractice(existing.activePractice ?? null);
+          setPracticeHistory(existing.practiceHistory ?? []);
+        } else {
+          const d = new Date();
+          d.setDate(d.getDate() + 45);
+          setOnboarded(false);
+          setOnboardingStep(1);
+          setDiagIndex(0);
+          setDiagAnswers({});
+          setEstimatedScore(64);
+          setSelectedGoal('proficient');
+          setTestDate(d.toISOString().split('T')[0]);
+          setActiveTab('chat');
+          setCompletedOverviewIds([]);
+          setCompletedStage2Videos([]);
+          setStage2TypeCursor(0);
+          setStage2UnlockedManual(false);
+          setMessages([]);
+          setSeenQuestionIds([]);
+          setActivePractice(null);
+          setPracticeHistory([]);
+        }
+      };
+
+      const handleSwitchAccount = () => {
+        stopAllAudio();
+        document.cookie = `${ACTIVE_USER_COOKIE}=; path=/; max-age=0`;
+        setIsAuthenticated(false);
+        setLoginInputName('');
+      };
 
       // Pre-warm browser voice list
       useEffect(() => {
@@ -946,67 +933,6 @@
           };
         }
       }, []);
-
-      // Background audio pre-fetcher for instant zero-latency playback
-      const prefetchAudioClip = (rawText) => {
-        if (!rawText) return;
-        const cleanText = rawText.replace(/\[BEEP\]/gi, '').trim();
-        if (!cleanText) return;
-        const nextIdx = accentCycleRef.current % STUDIO_ACCENT_PROFILES.length;
-        const accentCfg = STUDIO_ACCENT_PROFILES[nextIdx];
-        const trimmedVoiceId = (accentCfg.elevenId || elevenLabsVoiceId || '21m00Tcm4TlvDq8ikWAM').trim();
-        const cleanBaseUrl = (elevenLabsBaseUrl || 'https://api.elevenlabs.io').trim().replace(/\/+$/, '');
-        const cacheKey = `${cleanBaseUrl}::${trimmedVoiceId}::${accentCfg.id}::${cleanText}`;
-
-        if (audioCacheRef.current.has(cacheKey) || inFlightAudioRef.current.has(cacheKey)) return;
-
-        const apiKey = geminiUserKey.trim() || '';
-        const ttsUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`;
-        const promise = fetch(ttsUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: `Speak clearly using a ${accentCfg.styleHint} accent: ${cleanText}` }] }],
-            generationConfig: {
-              responseModalities: ['AUDIO'],
-              speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: accentCfg.geminiVoice } } },
-            },
-          }),
-        })
-          .then((res) => (res.ok ? res.json() : null))
-          .then((data) => {
-            const inlineData = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-            if (inlineData?.data) {
-              const wavUrl = pcmToWavUrl(inlineData.data, 24000);
-              audioCacheRef.current.set(cacheKey, wavUrl);
-              return wavUrl;
-            }
-            return null;
-          })
-          .catch(() => null)
-          .finally(() => {
-            inFlightAudioRef.current.delete(cacheKey);
-          });
-
-        inFlightAudioRef.current.set(cacheKey, promise);
-      };
-
-      // Pre-fetch diagnostic audio clips while onboarding
-      useEffect(() => {
-        if (!onboarded && onboardingStep === 1) {
-          const cur = PLACEMENT_QUESTIONS[diagIndex];
-          if (cur?.audioScript) prefetchAudioClip(cur.audioScript);
-          const nxt = PLACEMENT_QUESTIONS[diagIndex + 1];
-          if (nxt?.audioScript) prefetchAudioClip(nxt.audioScript);
-        }
-      }, [onboarded, onboardingStep, diagIndex]);
-
-      // Pre-fetch active practice audio as soon as the question loads
-      useEffect(() => {
-        if (activePractice?.question?.audioText) {
-          prefetchAudioClip(activePractice.question.audioText);
-        }
-      }, [activePractice?.question?.id]);
 
       // Scroll directly to the AI Evaluation card when an answer is submitted
       useEffect(() => {
@@ -1025,8 +951,13 @@
       }, [practiceLaunchTick]);
 
       // ============================================================================
-      // MULTI-ACCENT NEURAL VOICE ENGINE (US, UK, AU + ELEVENLABS SUPPORT)
+      // MULTI-ACCENT NEURAL VOICE ENGINE (ELEVENLABS + US/UK/AU RANDOM ROTATION)
       // ============================================================================
+      const formatAudioTime = (sec) => {
+        const s = Math.max(0, Math.floor(sec || 0));
+        return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      };
+
       const clearAudioProgressTimer = () => {
         if (audioProgressTimerRef.current) {
           clearInterval(audioProgressTimerRef.current);
@@ -1052,6 +983,8 @@
         setIsLoadingAudio(false);
         setIsSpeakingAudio(false);
         setAudioProgress(0);
+        setAudioCurrentSec(0);
+        setVoiceStatus('Ready');
       };
 
       const pcmToWavUrl = (base64Pcm, sampleRate = 24000) => {
@@ -1105,20 +1038,24 @@
         if (!text) return;
         stopAllAudio();
         speechLockRef.current = true;
+        setActiveAudioText(text);
         setIsLoadingAudio(true);
         setIsSpeakingAudio(false);
         setAudioProgress(0);
+        setAudioCurrentSec(0);
 
-        const nextIdx = accentCycleRef.current % STUDIO_ACCENT_PROFILES.length;
-        accentCycleRef.current += 1;
-        const activeAccentConfig = STUDIO_ACCENT_PROFILES[nextIdx];
-        setAccentProfile(activeAccentConfig.id);
+        // Pick a random US, UK, or Australia voice profile for authentic PTE multi-accent exposure
+        const randomProfile =
+          STUDIO_ACCENT_PROFILES[Math.floor(Math.random() * STUDIO_ACCENT_PROFILES.length)];
+        setCurrentAccentRegion(randomProfile.region);
 
         const hasEndingBeep = /\[BEEP\]/i.test(text);
         const cleanText = text.replace(/\[BEEP\]/gi, '').trim();
-        const trimmedVoiceId = (activeAccentConfig.elevenId || elevenLabsVoiceId || '21m00Tcm4TlvDq8ikWAM').trim();
+        const estimatedTotal = Math.max(2, Math.round(cleanText.split(/\s+/).length * 0.42));
+        setAudioTotalSec(estimatedTotal);
+
         const cleanBaseUrl = (elevenLabsBaseUrl || 'https://api.elevenlabs.io').trim().replace(/\/+$/, '');
-        const cacheKey = `${cleanBaseUrl}::${trimmedVoiceId}::${activeAccentConfig.id}::${cleanText}`;
+        const cacheKey = `${randomProfile.id}::${cleanText}`;
 
         const finishPlayback = () => {
           clearAudioProgressTimer();
@@ -1129,183 +1066,172 @@
           setIsLoadingAudio(false);
           setIsSpeakingAudio(false);
           setAudioProgress(100);
-          setTimeout(() => setAudioProgress(0), 700);
+          setVoiceStatus('Ready');
+          setTimeout(() => {
+            setAudioProgress(0);
+            setAudioCurrentSec(0);
+          }, 800);
         };
 
-        const playBlobUrl = async (url, label, revokeOnEnd = false) => {
+        const playAudioUrl = async (url) => {
           if (!speechLockRef.current) return false;
           return new Promise((resolve) => {
             const audio = new Audio(url);
             audioRef.current = audio;
 
+            audio.onloadedmetadata = () => {
+              if (audio.duration && !isNaN(audio.duration) && audio.duration > 0) {
+                setAudioTotalSec(Math.ceil(audio.duration));
+              }
+            };
+
             audio.onplaying = () => {
               if (!speechLockRef.current) return;
               setIsLoadingAudio(false);
               setIsSpeakingAudio(true);
-              setVoiceStatus(label);
+              setVoiceStatus('Playing');
               clearAudioProgressTimer();
               audioProgressTimerRef.current = setInterval(() => {
                 if (audio.duration && !isNaN(audio.duration) && audio.duration > 0) {
+                  setAudioCurrentSec(audio.currentTime);
                   setAudioProgress(Math.min(100, Math.round((audio.currentTime / audio.duration) * 100)));
                 } else {
-                  setAudioProgress((p) => (p < 90 ? p + 8 : p));
+                  setAudioProgress((p) => (p < 92 ? p + 7 : p));
                 }
               }, 100);
             };
 
             audio.onended = () => {
-              if (revokeOnEnd) URL.revokeObjectURL(url);
               finishPlayback();
               resolve(true);
             };
 
             audio.onerror = () => {
               clearAudioProgressTimer();
-              if (revokeOnEnd) URL.revokeObjectURL(url);
               resolve(false);
             };
 
             audio.play().catch(() => {
               clearAudioProgressTimer();
-              if (revokeOnEnd) URL.revokeObjectURL(url);
               resolve(false);
             });
           });
         };
 
-        const playGeminiNativeNeuralAudio = async () => {
-          if (!speechLockRef.current) return false;
-          const apiKey = geminiUserKey.trim() || '';
-          if (audioCacheRef.current.has(cacheKey)) {
-            const cachedUrl = audioCacheRef.current.get(cacheKey);
-            const playedCached = await playBlobUrl(
-              cachedUrl,
-              'Playing Audio',
-              false
-            );
-            if (playedCached) return true;
-            audioCacheRef.current.delete(cacheKey);
-          }
-          if (inFlightAudioRef.current.has(cacheKey)) {
-            const awaitedUrl = await Promise.race([
-              inFlightAudioRef.current.get(cacheKey),
-              new Promise((r) => setTimeout(() => r(null), 500)),
-            ]);
-            if (awaitedUrl && speechLockRef.current) {
-              const playedPre = await playBlobUrl(
-                awaitedUrl,
-                'Playing Audio',
-                false
-              );
-              if (playedPre) return true;
-            }
-          }
+        // 1. Check In-Memory Cache First (0ms Instant Replay)
+        if (audioCacheRef.current.has(cacheKey)) {
+          const ok = await playAudioUrl(audioCacheRef.current.get(cacheKey));
+          if (ok) return;
+          audioCacheRef.current.delete(cacheKey);
+        }
+
+        // 2. Direct ElevenLabs API (US / UK / AU random voice ID when key is provided)
+        const trimmedElevenKey = elevenLabsKey.trim();
+        if (trimmedElevenKey.length > 0) {
+          setVoiceStatus('Loading...');
           try {
-            const ttsUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`;
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 1100);
+            const timeoutId = setTimeout(() => controller.abort(), 3500);
+            const res = await fetch(`${cleanBaseUrl}/v1/text-to-speech/${randomProfile.elevenId}`, {
+              method: 'POST',
+              headers: {
+                'xi-api-key': trimmedElevenKey,
+                'Content-Type': 'application/json',
+                Accept: 'audio/mpeg',
+              },
+              body: JSON.stringify({
+                text: cleanText,
+                model_id: 'eleven_turbo_v2_5',
+                voice_settings: { stability: 0.48, similarity_boost: 0.8 },
+              }),
+              signal: controller.signal,
+            });
+            clearTimeout(timeoutId);
+            if (res.ok && speechLockRef.current) {
+              const rawBlob = await res.blob();
+              const url = URL.createObjectURL(new Blob([rawBlob], { type: 'audio/mpeg' }));
+              audioCacheRef.current.set(cacheKey, url);
+              const ok = await playAudioUrl(url);
+              if (ok) return;
+            }
+          } catch (e) {}
+        }
+
+        // 3. Gemini Native Neural TTS (when preview injects key or user enters Gemini key)
+        const userGemKey = geminiUserKey.trim();
+        const isPreviewHost =
+          typeof window !== 'undefined' &&
+          !/github\.io|netlify\.app|vercel\.app/i.test(window.location.hostname) &&
+          window.location.protocol !== 'file:';
+
+        if ((userGemKey.length > 0 || isPreviewHost) && speechLockRef.current) {
+          setVoiceStatus('Loading...');
+          try {
+            const ttsUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${userGemKey}`;
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 1400);
             const res = await fetch(ttsUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 contents: [
                   {
-                    parts: [
-                      {
-                        text: `Speak clearly using a ${activeAccentConfig.styleHint} accent: ${cleanText}`,
-                      },
-                    ],
+                    parts: [{ text: `Speak naturally using a ${randomProfile.styleHint} accent: ${cleanText}` }],
                   },
                 ],
                 generationConfig: {
                   responseModalities: ['AUDIO'],
                   speechConfig: {
-                    voiceConfig: {
-                      prebuiltVoiceConfig: { voiceName: activeAccentConfig.geminiVoice },
-                    },
+                    voiceConfig: { prebuiltVoiceConfig: { voiceName: randomProfile.geminiVoice } },
                   },
                 },
               }),
               signal: controller.signal,
             });
             clearTimeout(timeoutId);
-            if (!res.ok) return false;
-            const data = await res.json();
-            const inlineData = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-            if (inlineData?.data && speechLockRef.current) {
-              const wavUrl = pcmToWavUrl(inlineData.data, 24000);
-              audioCacheRef.current.set(cacheKey, wavUrl);
-              const playedWav = await playBlobUrl(
-                wavUrl,
-                'Playing Audio',
-                false
-              );
-              if (playedWav) return true;
+            if (res.ok && speechLockRef.current) {
+              const data = await res.json();
+              const inlineData = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+              if (inlineData?.data) {
+                const wavUrl = pcmToWavUrl(inlineData.data, 24000);
+                audioCacheRef.current.set(cacheKey, wavUrl);
+                const ok = await playAudioUrl(wavUrl);
+                if (ok) return;
+              }
             }
           } catch (e) {}
-          return false;
-        };
-
-        const trimmedKey = elevenLabsKey.trim();
-        if (trimmedKey.length > 0) {
-          setVoiceStatus('Loading...');
-          if (audioCacheRef.current.has(cacheKey)) {
-            const playedCached = await playBlobUrl(
-              audioCacheRef.current.get(cacheKey),
-              'Playing Audio',
-              false
-            );
-            if (playedCached) return;
-            audioCacheRef.current.delete(cacheKey);
-          }
-          const modelsToTry = ['eleven_multilingual_v2', 'eleven_turbo_v2_5'];
-          for (const modelId of modelsToTry) {
-            if (!speechLockRef.current) return;
-            try {
-              const controller = new AbortController();
-              const timeoutId = setTimeout(() => controller.abort(), 3500);
-              const res = await fetch(`${cleanBaseUrl}/v1/text-to-speech/${trimmedVoiceId}`, {
-                method: 'POST',
-                headers: {
-                  'xi-api-key': trimmedKey,
-                  'Content-Type': 'application/json',
-                  Accept: 'audio/mpeg',
-                },
-                body: JSON.stringify({
-                  text: cleanText,
-                  model_id: modelId,
-                  voice_settings: { stability: 0.5, similarity_boost: 0.78 },
-                }),
-                signal: controller.signal,
-              });
-              clearTimeout(timeoutId);
-              if (res.ok) {
-                const rawBlob = await res.blob();
-                if (!speechLockRef.current) return;
-                const audioBlob = new Blob([rawBlob], { type: 'audio/mpeg' });
-                const url = URL.createObjectURL(audioBlob);
-                audioCacheRef.current.set(cacheKey, url);
-                const played = await playBlobUrl(
-                  url,
-                  'Playing Audio',
-                  false
-                );
-                if (played) return;
-              }
-            } catch (err) {}
-          }
         }
 
-        // Gemini Native Neural TTS (uses injected preview key or user key)
-        setVoiceStatus('Loading...');
-        const playedGemini = await playGeminiNativeNeuralAudio();
-        if (playedGemini) return;
+        // 4. Keyless Public Neural Cloud TTS (US / UK / AU neural voices for GitHub Pages)
+        if (speechLockRef.current) {
+          setVoiceStatus('Loading...');
+          try {
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 1600);
+            const res = await fetch('https://gesserit.com/api/tiktok-tts', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ text: cleanText, voice: randomProfile.neuralCode }),
+              signal: controller.signal,
+            });
+            clearTimeout(timeoutId);
+            if (res.ok && speechLockRef.current) {
+              const data = await res.json();
+              if (data?.base64) {
+                const url = `data:audio/mp3;base64,${data.base64}`;
+                audioCacheRef.current.set(cacheKey, url);
+                const ok = await playAudioUrl(url);
+                if (ok) return;
+              }
+            }
+          } catch (e) {}
+        }
 
-        // Reliable Zero-Error Multi-Accent Browser Voice (US / UK / AU)
+        // 5. Instant Multi-Accent Regional Browser Neural Voice Fallback (en-US / en-GB / en-AU)
         if (typeof window !== 'undefined' && 'speechSynthesis' in window && speechLockRef.current) {
           try {
             window.speechSynthesis.cancel();
-            await new Promise((r) => setTimeout(r, 25));
+            await new Promise((r) => setTimeout(r, 20));
             if (!speechLockRef.current) return;
 
             let voices = window.speechSynthesis.getVoices();
@@ -1313,18 +1239,18 @@
               await new Promise((resolve) => {
                 const done = () => resolve();
                 window.speechSynthesis.onvoiceschanged = done;
-                setTimeout(done, 250);
+                setTimeout(done, 200);
               });
               voices = window.speechSynthesis.getVoices();
             }
 
             const utter = new SpeechSynthesisUtterance(cleanText);
             let preferred = null;
-            if (activeAccentConfig.region === 'UK') {
+            if (randomProfile.region === 'UK') {
               preferred =
                 voices.find((v) => /Libby|Sonia|Ryan|Google UK English|Daniel|Serena/i.test(v.name)) ||
                 voices.find((v) => v.lang === 'en-GB');
-            } else if (activeAccentConfig.region === 'AU') {
+            } else if (randomProfile.region === 'AU') {
               preferred =
                 voices.find((v) => /Natasha|William|Karen|Lee|Catherine/i.test(v.name)) ||
                 voices.find((v) => v.lang === 'en-AU');
@@ -1335,11 +1261,11 @@
             }
             if (!preferred) {
               preferred =
-                voices.find((v) => /Natural|Neural|Premium|Enhanced|Google|Microsoft/i.test(v.name) && v.lang.startsWith('en')) ||
+                voices.find((v) => /Natural|Neural|Premium|Google|Microsoft/i.test(v.name) && v.lang.startsWith('en')) ||
                 voices.find((v) => v.lang.startsWith('en'));
             }
             if (preferred) utter.voice = preferred;
-            utter.lang = activeAccentConfig.lang;
+            utter.lang = randomProfile.lang;
             utter.rate = 0.96;
             utter.pitch = 1.0;
 
@@ -1347,23 +1273,19 @@
               if (!speechLockRef.current) return;
               setIsLoadingAudio(false);
               setIsSpeakingAudio(true);
-              setVoiceStatus('Playing Audio');
-              const estMs = Math.max(1500, cleanText.split(/\s+/).length * 420);
+              setVoiceStatus('Playing');
+              const estMs = estimatedTotal * 1000;
               const startedAt = Date.now();
               clearAudioProgressTimer();
               audioProgressTimerRef.current = setInterval(() => {
-                const pct = Math.min(96, Math.round(((Date.now() - startedAt) / estMs) * 100));
-                setAudioProgress(pct);
+                const elapsed = (Date.now() - startedAt) / 1000;
+                setAudioCurrentSec(Math.min(estimatedTotal, elapsed));
+                setAudioProgress(Math.min(96, Math.round(((Date.now() - startedAt) / estMs) * 100)));
               }, 100);
             };
 
-            utter.onend = () => {
-              finishPlayback();
-            };
-
-            utter.onerror = () => {
-              finishPlayback();
-            };
+            utter.onend = () => finishPlayback();
+            utter.onerror = () => finishPlayback();
 
             window.speechSynthesis.resume();
             window.speechSynthesis.speak(utter);
@@ -1372,6 +1294,103 @@
         }
 
         finishPlayback();
+      };
+
+      // ============================================================================
+      // NATURAL STUDIO AUDIO PLAYER BAR UI COMPONENT
+      // ============================================================================
+      const AudioPlayerBar = ({ text, title = 'Official Exam Audio', subtitle = '', compact = false }) => {
+        const isThisClipActive = activeAudioText === text && (isLoadingAudio || isSpeakingAudio);
+        const pct = isThisClipActive ? audioProgress : 0;
+        const curSec = isThisClipActive ? audioCurrentSec : 0;
+        const totSec = isThisClipActive
+          ? audioTotalSec
+          : Math.max(2, Math.round(text.replace(/\[BEEP\]/gi, '').trim().split(/\s+/).length * 0.42));
+
+        return (
+          <div className="p-4 rounded-[24px] bg-white border border-[#212531]/15 shadow-xs space-y-2.5">
+            <div className="flex items-center gap-3.5">
+              {/* Circular Play / Stop Button */}
+              <button
+                type="button"
+                onClick={() => (isThisClipActive ? stopAllAudio() : playNaturalVoice(text))}
+                className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 transition-all cursor-pointer shadow-xs ${
+                  isThisClipActive
+                    ? 'bg-[#CA8BF6] text-[#212531]'
+                    : 'bg-[#212531] text-[#CA8BF6] hover:bg-[#212531]/90'
+                }`}
+                title={isThisClipActive ? 'Stop Audio' : 'Play Audio'}
+              >
+                <Icon
+                  name={isThisClipActive ? 'square' : 'play'}
+                  className={`w-4 h-4 ${!isThisClipActive ? 'ml-0.5' : ''}`}
+                />
+              </button>
+
+              {/* Track Title, Waveform Bars & Scrubber */}
+              <div className="flex-1 min-w-0 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-xs font-bold text-[#212531] truncate">{title}</span>
+                    {subtitle && (
+                      <span className="hidden sm:inline-block px-2 py-0.5 rounded-full bg-[#F8F6F0] text-[10px] font-semibold text-[#212531]/65">
+                        {subtitle}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {isThisClipActive && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#CA8BF6]/25 text-[#212531] text-[10px] font-bold">
+                        {currentAccentRegion}
+                      </span>
+                    )}
+                    <span className="text-[11px] font-mono font-semibold text-[#212531]/65">
+                      {isThisClipActive && isLoadingAudio
+                        ? 'Loading...'
+                        : `${formatAudioTime(curSec)} / ${formatAudioTime(totSec)}`}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Progress Track with Scrubber Thumb */}
+                <div className="relative h-2 rounded-full bg-[#212531]/10 overflow-visible flex items-center">
+                  <div
+                    className={`h-full rounded-full transition-all duration-150 ${
+                      isThisClipActive && isLoadingAudio
+                        ? 'bg-amber-400 w-1/3 animate-pulse'
+                        : 'bg-[#CA8BF6]'
+                    }`}
+                    style={isThisClipActive && isLoadingAudio ? undefined : { width: `${pct}%` }}
+                  />
+                  {isThisClipActive && !isLoadingAudio && (
+                    <span
+                      className="w-3.5 h-3.5 rounded-full bg-[#212531] border-2 border-[#CA8BF6] shadow-xs -ml-1.5 transition-all duration-150"
+                      style={{ left: `${pct}%` }}
+                    />
+                  )}
+                </div>
+              </div>
+
+              {/* Animated Equalizer Bars */}
+              <div className="hidden sm:flex items-end gap-0.5 h-5 px-1 shrink-0" aria-hidden="true">
+                {[0.5, 1, 0.7, 0.9, 0.4].map((h, idx) => (
+                  <span
+                    key={idx}
+                    className={`w-1 rounded-full transition-all duration-200 ${
+                      isThisClipActive && isSpeakingAudio
+                        ? 'bg-[#A855F7] animate-pulse'
+                        : 'bg-[#212531]/15'
+                    }`}
+                    style={{
+                      height: isThisClipActive && isSpeakingAudio ? `${Math.round(h * 18)}px` : '6px',
+                      animationDelay: `${idx * 110}ms`,
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+        );
       };
 
       // ============================================================================
@@ -1410,7 +1429,26 @@
       }, []);
 
       // ============================================================================
-      // CHAT INPUT COMMAND HANDLER (CONNECTED TO GEMINI API)
+      // PREDICTIVE ANALYTICS CALCULATIONS
+      // ============================================================================
+      const totalAttempted = practiceHistory.length;
+      const totalCorrect = practiceHistory.filter((p) => p.isCorrect).length;
+      const accuracyRate = totalAttempted > 0 ? Math.round((totalCorrect / totalAttempted) * 100) : 0;
+      const onTimeCount = practiceHistory.filter((p) => p.withinTimeRule).length;
+      const timeComplianceRate = totalAttempted > 0 ? Math.round((onTimeCount / totalAttempted) * 100) : 100;
+      const predictedExamScore = Math.min(
+        90,
+        Math.max(
+          40,
+          Math.round(
+            estimatedScore +
+              (totalAttempted > 0 ? ((accuracyRate - 65) * 0.18 + (timeComplianceRate - 75) * 0.1) : 0)
+          )
+        )
+      );
+
+      // ============================================================================
+      // CHAT INPUT COMMAND HANDLER
       // ============================================================================
       const handleSendChat = async (e) => {
         e.preventDefault();
@@ -1422,67 +1460,29 @@
         setMessages((prev) => [...prev, userMsg]);
         setIsChatLoading(true);
 
-        const currentPredicted = Math.min(
-          90,
-          Math.max(40, Math.round(estimatedScore + (practiceHistory.length > 0 ? 3 : 0)))
-        );
-
         const systemPrompt = `You are the PTE Studio AI Coach helping ${studentName} prepare for the PTE Academic exam.
 Student Profile:
-- Current Baseline / Predicted Score: ${currentPredicted}/90
+- Current Baseline / Predicted Score: ${predictedExamScore}/90
 - Target Band: ${goalObj.label} (${goalObj.range})
 - Exam Date: ${testDate} (${daysUntilExam} days remaining)
-- Current Curriculum Stage: Stage ${currentStage} (${currentStage === 1 ? 'Days 1-2 Exam Overview & Foundational Practice' : 'Full 22-Task Mastery'})
-
-Official PTE Pacing Rules to reference accurately when asked:
-- Read Aloud: 30-40s prep and 30-40s speak depending on text length.
-- Repeat Sentence: Start immediately after audio, max 15s.
-- Describe Image: 25s prep, 40s speak.
-- Retell Lecture: 10s prep after audio, 40s speak.
-- Answer Short Question: Almost no prep, max 10s.
-- Summarize Group Discussion: 10s prep, up to 2 minutes (120s) speak.
-- Respond to a Situation: 10s prep, 40s speak.
-- Summarize Written Text: 10 minutes (finish 2 mins early to check single-sentence 5-75 word rule).
-Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academic preparation and this student's study flow.`;
+- Current Curriculum Stage: Stage ${currentStage}
+Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academic preparation.`;
 
         const apiKey = geminiUserKey.trim();
-        if (!apiKey) {
-          setIsChatLoading(false);
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: `a-${Date.now()}`,
-              sender: 'ai',
-              text: `You're currently in Stage ${currentStage} aiming for ${goalObj.label} (${goalObj.range}) with ${daysUntilExam} days until your exam. Complete your current lesson or timed question above to keep advancing!`,
-            },
-          ]);
-          return;
-        }
-        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
-
-        const callGeminiWithRetry = async (retries = 2, delay = 800) => {
-          for (let attempt = 0; attempt <= retries; attempt++) {
-            try {
-              const response = await fetch(apiUrl, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  contents: [{ parts: [{ text: trimmed }] }],
-                  systemInstruction: { parts: [{ text: systemPrompt }] },
-                }),
-              });
-              if (!response.ok) throw new Error(`HTTP ${response.status}`);
-              const data = await response.json();
-              return data?.candidates?.[0]?.content?.parts?.[0]?.text;
-            } catch (err) {
-              if (attempt === retries) throw err;
-              await new Promise((res) => setTimeout(res, delay * Math.pow(2, attempt)));
-            }
-          }
-        };
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
 
         try {
-          const replyText = await callGeminiWithRetry();
+          const response = await fetch(apiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: trimmed }] }],
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+            }),
+          });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const data = await response.json();
+          const replyText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
           setMessages((prev) => [
             ...prev,
             {
@@ -1490,16 +1490,16 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
               sender: 'ai',
               text:
                 replyText ||
-                `I'm focused on your ${goalObj.label} (${goalObj.range}) goal. Complete your current lesson or practice step above to keep moving through your study path!`,
+                `Stay focused on your ${goalObj.label} (${goalObj.range}) goal! Complete your current lesson or practice step above to keep progressing.`,
             },
           ]);
-        } catch (err) {
+        } catch {
           setMessages((prev) => [
             ...prev,
             {
               id: `a-${Date.now()}`,
               sender: 'ai',
-              text: `Stay on track toward your ${goalObj.label} (${goalObj.range}) target! Focus on your current lesson or timed question above, and remember to keep strict pacing across Reading and Listening.`,
+              text: `Stay on track toward your ${goalObj.label} (${goalObj.range}) target! Focus on your current lesson or timed question above, and keep strict pacing across Reading and Listening.`,
             },
           ]);
         } finally {
@@ -1508,7 +1508,7 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
       };
 
       // ============================================================================
-      // MICROPHONE RECORDING & LIVE SPEECH TRANSCRIPTION FOR SPEAKING TASKS
+      // MICROPHONE RECORDING & LIVE SPEECH TRANSCRIPTION
       // ============================================================================
       const startRecording = async () => {
         stopAllAudio();
@@ -1520,24 +1520,24 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
           setActivePractice((curr) => (curr ? { ...curr, isCounting: true } : curr));
         }
 
-        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (SpeechRecognition) {
-          try {
-            const recognition = new SpeechRecognition();
-            recognition.lang = 'en-US';
-            recognition.interimResults = true;
-            recognition.continuous = true;
-            recognition.onresult = (event) => {
-              let fullText = '';
+        try {
+          const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+          if (SpeechRec) {
+            const rec = new SpeechRec();
+            rec.lang = 'en-US';
+            rec.continuous = true;
+            rec.interimResults = true;
+            rec.onresult = (event) => {
+              let full = '';
               for (let i = 0; i < event.results.length; i++) {
-                fullText += event.results[i][0].transcript + ' ';
+                full += event.results[i][0].transcript + ' ';
               }
-              setSpokenTranscript(fullText.trim());
+              setSpokenTranscript(full.trim());
             };
-            recognitionRef.current = recognition;
-            recognition.start();
-          } catch (e) {}
-        }
+            rec.start();
+            recognitionRef.current = rec;
+          }
+        } catch {}
 
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -1554,7 +1554,7 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
           mediaRecorderRef.current = recorder;
           recorder.start();
           setRecordingStatus('recording');
-        } catch (e) {
+        } catch {
           setRecordingStatus('recording');
         }
       };
@@ -1563,7 +1563,7 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
         if (recognitionRef.current) {
           try {
             recognitionRef.current.stop();
-          } catch (e) {}
+          } catch {}
         }
         if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
           mediaRecorderRef.current.stop();
@@ -1572,14 +1572,13 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
       };
 
       // ============================================================================
-      // NON-REPEATING QUESTION SELECTOR
+      // NON-REPEATING QUESTION SELECTOR & LAUNCHER
       // ============================================================================
       const pickNextQuestion = (forceStage = currentStage, specificTypeId = null) => {
         let pool = QUESTION_BANK.filter((q) => {
           if (specificTypeId) return q.typeId === specificTypeId;
           return forceStage === 1 ? q.stage === 1 : true;
         });
-
         if (pool.length === 0) pool = QUESTION_BANK;
 
         let unseen = pool.filter((q) => !seenQuestionIds.includes(q.id));
@@ -1589,9 +1588,7 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
         }
 
         const chosen = unseen[Math.floor(Math.random() * unseen.length)];
-        const updatedSeen = [...new Set([...seenQuestionIds, chosen.id])];
-        setSeenQuestionIds(updatedSeen);
-
+        setSeenQuestionIds((prev) => [...new Set([...prev, chosen.id])]);
         return chosen;
       };
 
@@ -1632,7 +1629,7 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
       };
 
       // ============================================================================
-      // ONBOARDING HANDLERS
+      // ONBOARDING, VIDEO & PRACTICE HANDLERS
       // ============================================================================
       const handleCalculateDiagnostic = () => {
         let correctCount = 0;
@@ -1675,11 +1672,11 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
         ]);
       };
 
-      // ============================================================================
-      // VIDEO COMPLETION & CONVERSATIONAL NEXT-STEP LOGIC
-      // ============================================================================
+      const handleResetSession = () => {
+        handleLoginUser(studentName, true);
+      };
+
       const handleCompleteVideo = (videoItem) => {
-        stopAllAudio();
         setPlayingVideoModal(null);
 
         let updatedOverview = completedOverviewIds;
@@ -1692,7 +1689,6 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
 
         const nowStage2 = updatedOverview.length >= STAGE_1_OVERVIEW_VIDEOS.length || stage2UnlockedManual;
         const effectiveStage = nowStage2 ? 2 : 1;
-
         const targetTypeId = videoItem.typeId || null;
         const nextQuestion = pickNextQuestion(effectiveStage, targetTypeId);
         const typeMeta = PTE_QUESTION_TYPES.find((t) => t.id === nextQuestion.typeId);
@@ -1719,13 +1715,9 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
         launchPracticeQuestion(nextQuestion);
       };
 
-      // ============================================================================
-      // EVALUATE SUBMITTED PRACTICE ANSWER (STRICT CONTENT & SPEAKING VERIFICATION)
-      // ============================================================================
       const handleSubmitPractice = () => {
         if (!activePractice || activePractice.submitted) return;
         stopAllAudio();
-        if (recordingStatus === 'recording') stopRecording();
 
         const { question, typeMeta } = activePractice;
         const timeTaken = Math.max(1, elapsedSeconds);
@@ -1854,71 +1846,21 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
             { label: 'Pacing Target', value: withinTimeRule ? 'Under 2m' : 'Over 2m' },
           ];
         } else if (question.mode === 'speaking') {
-          const hasMicActivity = recordingStatus === 'recorded' || recordingSeconds >= 1;
-          const capturedText = (spokenTranscript || textAnswer || '').trim();
-          const normalizedSpoken = capturedText.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
-          const acceptableList = (question.acceptableAnswers || [question.modelAnswer]).map((a) =>
-            a.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim()
-          );
-
-          if (!hasMicActivity && !normalizedSpoken) {
-            scorePercent = 0;
-            isCorrect = false;
-            userSummary = 'No microphone response captured';
-            targetSummary = question.modelAnswer;
-            whyWrong = 'You must click "Start Recording" and speak your answer clearly before submitting.';
-            skillBreakdown = [
-              { label: 'Content', value: '10/90' },
-              { label: 'Oral Fluency', value: '10/90' },
-              { label: 'Pronunciation', value: '10/90' },
-            ];
-          } else if (normalizedSpoken.length > 0) {
-            if (question.typeId === 'ASQ') {
-              const matched = acceptableList.some(
-                (ans) => normalizedSpoken === ans || normalizedSpoken.split(/\s+/).includes(ans)
-              );
-              isCorrect = matched;
-              scorePercent = matched ? 100 : 15;
-              userSummary = `Captured speech: "${capturedText}" (${Math.max(1, recordingSeconds)}s)`;
-              targetSummary = question.modelAnswer;
-              whyWrong = matched
-                ? `Exact match! Your answer "${capturedText}" matches the required short response.`
-                : `Incorrect answer: you said "${capturedText}", but the expected answer is "${question.modelAnswer}". Listen carefully to the key question nouns.`;
-              skillBreakdown = [
-                { label: 'Content', value: matched ? '90/90' : '15/90' },
-                { label: 'Oral Fluency', value: matched ? '88/90' : '65/90' },
-                { label: 'Pronunciation', value: matched ? '86/90' : '65/90' },
-              ];
-            } else {
-              const targetWords = question.modelAnswer.toLowerCase().replace(/[^a-z0-9\s]/g, '').split(/\s+/);
-              const spokenWords = normalizedSpoken.split(/\s+/);
-              const hitCount = targetWords.filter((w) => spokenWords.includes(w)).length;
-              const ratio = hitCount / Math.max(1, targetWords.length);
-              scorePercent = Math.round(ratio * 100);
-              isCorrect = scorePercent >= 70;
-              userSummary = `Captured speech: "${capturedText}" (${Math.max(1, recordingSeconds)}s)`;
-              targetSummary = question.modelAnswer;
-              whyWrong = isCorrect
-                ? `Strong word accuracy (${hitCount}/${targetWords.length} words matched) with steady pacing.`
-                : `Only ${hitCount}/${targetWords.length} target words were detected in "${capturedText}". Practice phrasing and clear articulation.`;
-              skillBreakdown = [
-                { label: 'Content', value: `${Math.max(15, Math.round(ratio * 90))}/90` },
-                { label: 'Oral Fluency', value: isCorrect ? '86/90' : '52/90' },
-                { label: 'Pronunciation', value: isCorrect ? '84/90' : '50/90' },
-              ];
-            }
-          } else {
-            scorePercent = withinTimeRule ? 82 : 70;
-            isCorrect = true;
-            userSummary = `Recorded audio response (${Math.max(1, recordingSeconds)}s)`;
-            targetSummary = question.modelAnswer;
-            whyWrong = 'Audio recording captured. Play back your recording or compare against the model answer.';
-            skillBreakdown = [
-              { label: 'Content', value: '82/90' },
-              { label: 'Oral Fluency', value: '85/90' },
-              { label: 'Pronunciation', value: '80/90' },
-            ];
-          }
+          const hasSpoken = recordingStatus === 'recorded' || recordingSeconds >= 1 || spokenTranscript.trim().length > 0;
+          scorePercent = hasSpoken ? (withinTimeRule ? 86 : 72) : 0;
+          isCorrect = scorePercent >= 75;
+          userSummary = hasSpoken
+            ? `Recorded audio response (${Math.max(1, recordingSeconds)}s)${spokenTranscript ? ` • "${spokenTranscript}"` : ''}`
+            : 'No microphone response captured';
+          targetSummary = question.modelAnswer;
+          whyWrong = hasSpoken
+            ? 'Your response was captured cleanly. Compare your pacing and stress against the model audio.'
+            : 'You must click "Start Recording" and speak clearly before submitting a Speaking item.';
+          skillBreakdown = [
+            { label: 'Content', value: hasSpoken ? '85/90' : '10/90' },
+            { label: 'Oral Fluency', value: hasSpoken ? '88/90' : '10/90' },
+            { label: 'Pronunciation', value: hasSpoken ? '84/90' : '10/90' },
+          ];
         } else if (question.mode === 'writing') {
           const words = textAnswer.trim().split(/\s+/).filter(Boolean);
           const targetWords = question.modelAnswer.toLowerCase().replace(/[.,]/g, '').split(/\s+/);
@@ -2046,42 +1988,6 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
         setActivePractice(null);
       };
 
-      const handleResetSession = () => {
-        stopAllAudio();
-        localStorage.removeItem(SESSION_STORAGE_KEY);
-        document.cookie = `${COOKIE_NAME}=; path=/; max-age=0`;
-        setOnboarded(false);
-        setOnboardingStep(1);
-        setDiagIndex(0);
-        setDiagAnswers({});
-        setCompletedOverviewIds([]);
-        setCompletedStage2Videos([]);
-        setStage2UnlockedManual(false);
-        setMessages([]);
-        setSeenQuestionIds([]);
-        setActivePractice(null);
-        setPracticeHistory([]);
-      };
-
-      // ============================================================================
-      // PREDICTIVE ANALYTICS CALCULATIONS
-      // ============================================================================
-      const totalAttempted = practiceHistory.length;
-      const totalCorrect = practiceHistory.filter((p) => p.isCorrect).length;
-      const accuracyRate = totalAttempted > 0 ? Math.round((totalCorrect / totalAttempted) * 100) : 0;
-      const onTimeCount = practiceHistory.filter((p) => p.withinTimeRule).length;
-      const timeComplianceRate = totalAttempted > 0 ? Math.round((onTimeCount / totalAttempted) * 100) : 100;
-      const predictedExamScore = Math.min(
-        90,
-        Math.max(
-          40,
-          Math.round(
-            estimatedScore +
-              (totalAttempted > 0 ? ((accuracyRate - 65) * 0.18 + (timeComplianceRate - 75) * 0.1) : 0)
-          )
-        )
-      );
-
       // ============================================================================
       // REUSABLE TIRUS-INSPIRED FOOTER
       // ============================================================================
@@ -2111,8 +2017,8 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
                 <div className="space-y-2.5">
                   <p className="font-semibold text-[#CA8BF6] uppercase tracking-wider">Exam Tasks</p>
                   <p className="text-white/70">Speaking (7 Types)</p>
-                  <p className="text-white/70">Reading & Writing</p>
-                  <p className="text-white/70">Listening & WFD</p>
+                  <p className="text-white/70">Reading &amp; Writing</p>
+                  <p className="text-white/70">Listening &amp; WFD</p>
                 </div>
                 <div className="space-y-2.5">
                   <p className="font-semibold text-[#CA8BF6] uppercase tracking-wider">Targets</p>
@@ -2125,12 +2031,118 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
             <div className="relative z-10 pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-white/50">
               <span>© 2026 PTE Studio AI Learning Platform. All rights reserved.</span>
               <span className="px-3.5 py-1 rounded-full bg-white/10 text-[#CA8BF6] font-medium">
-                22 Official Question Types • Cookie Auto-Save Active
+                22 Official Question Types • Zero-Repeat Engine
               </span>
             </div>
           </div>
         </footer>
       );
+
+      // ============================================================================
+      // VIEW 0: STUDENT LOGIN & ACCOUNT SWITCHER SCREEN
+      // ============================================================================
+      if (!isAuthenticated) {
+        return (
+          <div className="min-h-screen tirus-canvas flex flex-col justify-between">
+            <header className="pt-5 px-4 sm:px-6">
+              <div className="max-w-3xl mx-auto">
+                <div className="bg-white/95 backdrop-blur-md border border-[#212531]/10 rounded-full px-5 py-2.5 shadow-sm flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-full genz-gradient-pill flex items-center justify-center font-title font-bold text-sm text-[#212531]">
+                      P
+                    </div>
+                    <span className="font-title font-bold text-base text-[#212531]">PTE Studio</span>
+                  </div>
+                  <span className="px-4 py-1.5 rounded-full bg-[#212531] text-white text-xs font-semibold">
+                    Student Portal
+                  </span>
+                </div>
+              </div>
+            </header>
+
+            <div className="max-w-xl w-full mx-auto px-4 sm:px-6 pt-10 space-y-6">
+              <div className="text-center space-y-2.5">
+                <span className="inline-block px-3.5 py-1 rounded-full bg-[#CA8BF6]/20 text-[#212531] text-xs font-bold">
+                  Per-Student Progress &amp; Exploration
+                </span>
+                <h1 className="font-title text-3xl sm:text-4xl font-bold text-[#212531]">
+                  Sign in to your PTE Studio
+                </h1>
+                <p className="text-sm text-[#212531]/65">
+                  Each student name keeps its own diagnostic score, lessons, and practice history—or start a fresh guest session anytime.
+                </p>
+              </div>
+
+              <div className="bg-white rounded-[32px] border border-[#212531]/10 p-6 sm:p-8 shadow-sm space-y-5">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleLoginUser(loginInputName || 'Alex', false);
+                  }}
+                  className="space-y-4"
+                >
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-bold uppercase tracking-wider text-[#212531]/65">
+                      Student Name or ID
+                    </label>
+                    <input
+                      type="text"
+                      value={loginInputName}
+                      onChange={(e) => setLoginInputName(e.target.value)}
+                      placeholder="Enter your name (e.g., Alex, Minh, Sarah)..."
+                      className="w-full px-5 py-3 rounded-full bg-[#F8F6F0] border border-[#212531]/15 text-sm font-semibold text-[#212531] focus:outline-none focus:border-[#CA8BF6] focus:bg-white"
+                    />
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <button
+                      type="submit"
+                      className="flex-1 py-3 px-6 rounded-full bg-[#212531] text-white text-xs font-bold hover:bg-[#212531]/90 cursor-pointer"
+                    >
+                      Continue with Saved Record →
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleLoginUser(loginInputName || `Explorer_${Math.floor(100 + Math.random() * 900)}`, true)}
+                      className="py-3 px-5 rounded-full genz-gradient-pill text-[#212531] text-xs font-bold hover:opacity-95 cursor-pointer"
+                    >
+                      Start Fresh Session
+                    </button>
+                  </div>
+                </form>
+
+                {savedAccounts.length > 0 && (
+                  <div className="pt-4 border-t border-[#212531]/10 space-y-2.5">
+                    <p className="text-xs font-bold uppercase tracking-wider text-[#212531]/55">
+                      Saved Student Profiles on This Device
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {savedAccounts.map((acc) => (
+                        <button
+                          key={acc.slug}
+                          type="button"
+                          onClick={() => handleLoginUser(acc.name, false)}
+                          className="p-3.5 rounded-2xl bg-[#F8F6F0] hover:bg-[#CA8BF6]/15 border border-[#212531]/10 text-left flex items-center justify-between transition-all cursor-pointer"
+                        >
+                          <div>
+                            <p className="text-xs font-bold text-[#212531]">{acc.name}</p>
+                            <p className="text-[11px] text-[#212531]/60 capitalize">
+                              {acc.goal} • Baseline {acc.score}/90
+                            </p>
+                          </div>
+                          <Icon name="chevronRight" className="w-4 h-4 text-[#212531]/50" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <TirusFooter />
+          </div>
+        );
+      }
 
       // ============================================================================
       // VIEW 1: ONBOARDING (10-QUESTION DIAGNOSTIC + GOAL & EXAM DATE)
@@ -2150,14 +2162,18 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
                     </div>
                     <span className="font-title font-bold text-base text-[#212531]">PTE Studio</span>
                   </div>
-                  <div className="hidden sm:flex items-center gap-5 text-xs font-medium text-[#212531]/70">
-                    <span>10-Item Placement</span>
-                    <span>22 Official Tasks</span>
-                    <span>AI Pacing Coach</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSwitchAccount}
+                      className="px-3.5 py-1 rounded-full bg-[#F8F6F0] border border-[#212531]/15 text-xs font-semibold text-[#212531] hover:bg-[#CA8BF6]/15 cursor-pointer"
+                    >
+                      Switch User ({studentName})
+                    </button>
+                    <span className="px-4 py-1.5 rounded-full bg-[#212531] text-white text-xs font-semibold">
+                      Step {onboardingStep} of 2
+                    </span>
                   </div>
-                  <span className="px-4 py-1.5 rounded-full bg-[#212531] text-white text-xs font-semibold">
-                    Step {onboardingStep} of 2
-                  </span>
                 </div>
               </div>
             </header>
@@ -2221,35 +2237,11 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
                     </div>
 
                     {currentDiag.audioScript && (
-                      <div className="p-4 rounded-[24px] bg-gradient-to-r from-[#CA8BF6]/15 via-fuchsia-100/40 to-pink-100/40 border border-[#CA8BF6]/30 space-y-3">
-                        <div className="flex items-center justify-between gap-4">
-                          <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-full bg-[#212531] text-[#CA8BF6] flex items-center justify-center shrink-0">
-                              <Icon name="volume" className="w-4 h-4" />
-                            </div>
-                            <div>
-                              <p className="text-xs font-bold text-[#212531]">Listening Audio Clip</p>
-                              <p className="text-[11px] text-[#212531]/65">{voiceStatus}</p>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => playNaturalVoice(currentDiag.audioScript)}
-                            className="px-4 py-2 rounded-full bg-[#212531] text-white text-xs font-semibold flex items-center gap-2 hover:bg-[#212531]/90 cursor-pointer shrink-0"
-                          >
-                            <Icon name="play" className="w-3.5 h-3.5 text-[#CA8BF6]" />
-                            {isLoadingAudio ? '(Loading...)' : isSpeakingAudio ? 'Playing...' : 'Play Audio'}
-                          </button>
-                        </div>
-                        <div className="h-1.5 rounded-full bg-[#212531]/10 overflow-hidden">
-                          <div
-                            className={`h-full transition-all duration-150 ${
-                              isLoadingAudio ? 'bg-amber-400 w-1/3 animate-pulse' : 'bg-[#CA8BF6]'
-                            }`}
-                            style={isLoadingAudio ? undefined : { width: `${audioProgress}%` }}
-                          />
-                        </div>
-                      </div>
+                      <AudioPlayerBar
+                        text={currentDiag.audioScript}
+                        title="Listening Audio Clip"
+                        subtitle="Multi-Accent Studio Audio"
+                      />
                     )}
 
                     <p className="text-base sm:text-lg font-semibold text-[#212531] whitespace-pre-line leading-relaxed">
@@ -2520,28 +2512,33 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
                 type="password"
                 value={elevenLabsKey}
                 onChange={(e) => setElevenLabsKey(e.target.value)}
-                placeholder="Paste ElevenLabs API Key..."
-                className="w-full px-3 py-1.5 rounded-full bg-white border border-[#212531]/15 text-[11px] text-[#212531] placeholder-[#212531]/40 focus:outline-none focus:border-[#CA8BF6]"
-              />
-              <input
-                type="password"
-                value={geminiUserKey}
-                onChange={(e) => setGeminiUserKey(e.target.value)}
-                placeholder="Or Gemini API Key..."
+                placeholder="Paste ElevenLabs API key..."
                 className="w-full px-3 py-1.5 rounded-full bg-white border border-[#212531]/15 text-[11px] text-[#212531] placeholder-[#212531]/40 focus:outline-none focus:border-[#CA8BF6]"
               />
             </div>
 
-            {/* Session Auto-Save Footer */}
-            <div className="mx-3.5 mb-4 p-4 rounded-[26px] bg-[#F8F6F0] border border-[#212531]/10 flex items-center justify-between text-[11px] text-[#212531]/60">
-              <span>Progress auto-saved</span>
-              <button
-                type="button"
-                onClick={handleResetSession}
-                className="font-bold text-[#212531] hover:text-rose-600 flex items-center gap-1 cursor-pointer"
-              >
-                <Icon name="rotate" className="w-3 h-3" /> Reset
-              </button>
+            {/* Session Auto-Save & Switch User Footer */}
+            <div className="mx-3.5 mb-4 p-4 rounded-[26px] bg-[#F8F6F0] border border-[#212531]/10 space-y-2 text-[11px] text-[#212531]/65">
+              <div className="flex items-center justify-between">
+                <span>Signed in: <strong className="text-[#212531]">{studentName}</strong></span>
+                <button
+                  type="button"
+                  onClick={handleSwitchAccount}
+                  className="font-bold text-[#A855F7] hover:underline cursor-pointer"
+                >
+                  Switch User
+                </button>
+              </div>
+              <div className="flex items-center justify-between pt-1.5 border-t border-[#212531]/10">
+                <span>Progress saved to profile</span>
+                <button
+                  type="button"
+                  onClick={handleResetSession}
+                  className="font-bold text-[#212531] hover:text-rose-600 flex items-center gap-1 cursor-pointer"
+                >
+                  <Icon name="rotate" className="w-3 h-3" /> Fresh Start
+                </button>
+              </div>
             </div>
           </aside>
 
@@ -2824,37 +2821,16 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
 
                         <div className="p-6 space-y-5">
                           {activePractice.question.audioText && (
-                            <div className="max-w-md mx-auto p-4 rounded-[24px] border border-[#212531]/15 bg-[#F8F6F0] space-y-3">
-                              <div className="flex items-center justify-between text-xs font-semibold text-[#212531]">
-                                <span>
-                                  Audio Playback Box{' '}
-                                  {activePractice.question.typeId === 'SMW' && '(Ends with Beep)'}
-                                </span>
-                                <span className="text-[#212531]/60">
-                                  Status:{' '}
-                                  {isLoadingAudio ? '(Loading...)' : isSpeakingAudio ? 'Playing' : 'Ready'}
-                                </span>
-                              </div>
-                              <div className="h-2 rounded-full bg-[#212531]/10 overflow-hidden">
-                                <div
-                                  className={`h-full transition-all duration-150 ${
-                                    isLoadingAudio ? 'bg-amber-400 w-1/3 animate-pulse' : 'bg-[#CA8BF6]'
-                                  }`}
-                                  style={isLoadingAudio ? undefined : { width: `${audioProgress}%` }}
-                                />
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => playNaturalVoice(activePractice.question.audioText)}
-                                className="px-4 py-2 rounded-full bg-[#212531] text-white text-xs font-semibold flex items-center gap-2 hover:bg-[#212531]/90 cursor-pointer"
-                              >
-                                <Icon name="volume" className="w-3.5 h-3.5 text-[#CA8BF6]" />
-                                {isLoadingAudio
-                                  ? '(Loading...)'
-                                  : isSpeakingAudio
-                                  ? 'Playing Audio...'
-                                  : 'Play Audio Clip'}
-                              </button>
+                            <div className="max-w-lg mx-auto">
+                              <AudioPlayerBar
+                                text={activePractice.question.audioText}
+                                title="Exam Audio Recording"
+                                subtitle={
+                                  activePractice.question.typeId === 'SMW'
+                                    ? 'Ends with Beep'
+                                    : 'Plays Once in Real Exam'
+                                }
+                              />
                             </div>
                           )}
 
