@@ -1203,7 +1203,7 @@
             const apiKey = geminiUserKey.trim() || '';
             const ttsUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`;
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 700);
+            const timeoutId = setTimeout(() => controller.abort(), 1400);
             const res = await fetch(ttsUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -1241,6 +1241,39 @@
                 false
               );
               if (playedWav) return true;
+            }
+          } catch (e) {}
+          return false;
+        };
+
+        const playPublicNeuralFallback = async () => {
+          if (!speechLockRef.current) return false;
+          const neuralVoiceCode =
+            activeAccentConfig.region === 'UK'
+              ? 'en_uk_001'
+              : activeAccentConfig.region === 'AU'
+              ? 'en_au_001'
+              : 'en_us_006';
+          try {
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 1800);
+            const res = await fetch('https://tiktok-tts.weilnet.workers.dev/api/generation', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ text: cleanText, voice: neuralVoiceCode }),
+              signal: controller.signal,
+            });
+            clearTimeout(timeoutId);
+            if (!res.ok) return false;
+            const json = await res.json();
+            if (json?.data && speechLockRef.current) {
+              const binary = atob(json.data);
+              const bytes = new Uint8Array(binary.length);
+              for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+              const mp3Url = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
+              audioCacheRef.current.set(cacheKey, mp3Url);
+              const playedMp3 = await playBlobUrl(mp3Url, 'Playing Audio', false);
+              if (playedMp3) return true;
             }
           } catch (e) {}
           return false;
@@ -1296,10 +1329,14 @@
           }
         }
 
-        // Built-in Gemini Native Neural TTS
+        // Built-in Gemini Native Neural TTS (works in preview & when key is set)
         setVoiceStatus('Loading...');
         const playedGemini = await playGeminiNativeNeuralAudio();
         if (playedGemini) return;
+
+        // Public Cloud Neural TTS (US / UK / AU human voices for GitHub Pages without API keys)
+        const playedCloudNeural = await playPublicNeuralFallback();
+        if (playedCloudNeural) return;
 
         // Smart US / UK / AU Neural Browser Voice Selection
         if (typeof window !== 'undefined' && 'speechSynthesis' in window && speechLockRef.current) {
@@ -1409,9 +1446,14 @@
         setMessages((prev) => [...prev, userMsg]);
         setIsChatLoading(true);
 
+        const currentPredicted = Math.min(
+          90,
+          Math.max(40, Math.round(estimatedScore + (practiceHistory.length > 0 ? 3 : 0)))
+        );
+
         const systemPrompt = `You are the PTE Studio AI Coach helping ${studentName} prepare for the PTE Academic exam.
 Student Profile:
-- Current Baseline / Predicted Score: ${predictedExamScore}/90
+- Current Baseline / Predicted Score: ${currentPredicted}/90
 - Target Band: ${goalObj.label} (${goalObj.range})
 - Exam Date: ${testDate} (${daysUntilExam} days remaining)
 - Current Curriculum Stage: Stage ${currentStage} (${currentStage === 1 ? 'Days 1-2 Exam Overview & Foundational Practice' : 'Full 22-Task Mastery'})
@@ -1425,19 +1467,21 @@ Official PTE Pacing Rules to reference accurately when asked:
 - Summarize Group Discussion: 10s prep, up to 2 minutes (120s) speak.
 - Respond to a Situation: 10s prep, 40s speak.
 - Summarize Written Text: 10 minutes (finish 2 mins early to check single-sentence 5-75 word rule).
-- Write Essay: 20 minutes (200-300 words, finish 2 mins early to proofread).
-- Reading FIB Dropdown: 2 to 2.5 minutes per item.
-- Reading MCQ Multiple: 30s to 1 minute max.
-- Reorder Paragraphs: 1.5 to 2 minutes max.
-- Reading FIB Drag & Drop: 1.5 to 2 minutes per item.
-- Reading MCQ Single: Final task (~1 minute).
-- Listening HCS / MCQ Single / SMW / HIW: Choose immediately after audio stops.
-- Listening FIB: ~30s checking spelling after recording stops.
-- Write From Dictation: ~1 to 1.5 minutes per item depending on remaining time.
-
 Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academic preparation and this student's study flow.`;
 
-        const apiKey = geminiUserKey.trim() || '';
+        const apiKey = geminiUserKey.trim();
+        if (!apiKey) {
+          setIsChatLoading(false);
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `a-${Date.now()}`,
+              sender: 'ai',
+              text: `You're currently in Stage ${currentStage} aiming for ${goalObj.label} (${goalObj.range}) with ${daysUntilExam} days until your exam. Complete your current lesson or timed question above to keep advancing!`,
+            },
+          ]);
+          return;
+        }
         const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
 
         const callGeminiWithRetry = async (retries = 2, delay = 800) => {
