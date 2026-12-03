@@ -804,7 +804,12 @@
       const [videoUrls, setVideoUrls] = useState(saved?.videoUrls ?? {});
       const [playingVideoModal, setPlayingVideoModal] = useState(null);
 
-      // --- NATURAL NEURAL AUDIO STATE ---
+      // --- ELEVENLABS & STUDIO VOICE STATE ---
+      const [elevenLabsKey, setElevenLabsKey] = useState(saved?.elevenLabsKey ?? '');
+      const [elevenLabsVoiceId, setElevenLabsVoiceId] = useState(saved?.elevenLabsVoiceId ?? '21m00Tcm4TlvDq8ikWAM');
+      const [voiceStatus, setVoiceStatus] = useState(
+        saved?.elevenLabsKey ? 'ElevenLabs Key Loaded • Ready' : 'Studio Neural Voice Ready'
+      );
       const [isSpeakingAudio, setIsSpeakingAudio] = useState(false);
       const audioRef = useRef(null);
       const speechLockRef = useRef(false);
@@ -1039,8 +1044,11 @@
 
       const handleResetProgress = () => {
         stopAllAudio();
-        localStorage.removeItem(SESSION_STORAGE_KEY);
-        document.cookie = `${COOKIE_NAME}=; path=/; max-age=0`;
+        try {
+          localStorage.removeItem(SESSION_STORAGE_KEY);
+          localStorage.removeItem('pte_seen_questions_v2');
+          document.cookie = `${COOKIE_NAME}=; path=/; max-age=0; SameSite=Lax`;
+        } catch (e) {}
         setOnboarded(false);
         setOnboardingStep(1);
         setDiagIndex(0);
@@ -1050,9 +1058,9 @@
         setStage2TypeCursor(0);
         setStage2UnlockedManual(false);
         setSeenQuestionIds([]);
-        setMessages([]);
-        setActivePractice(null);
         setPracticeHistory([]);
+        setActivePractice(null);
+        setMessages([]);
       };
 
       const pcmToWavUrl = (base64Pcm, sampleRate = 24000) => {
@@ -1099,7 +1107,7 @@
         } catch (e) {}
       };
 
-      const playNaturalVoice = async (text) => {
+      const playNaturalVoice = async (text, isVerificationTest = false) => {
         if (!text) return;
         stopAllAudio();
         speechLockRef.current = true;
@@ -1116,7 +1124,66 @@
           setIsSpeakingAudio(false);
         };
 
-        // 1. High-Fidelity Human Neural Voice via Gemini 2.5 Flash TTS
+        // 1. Direct ElevenLabs API when user provides an ElevenLabs API key
+        const trimmedKey = elevenLabsKey.trim();
+        const trimmedVoiceId = (elevenLabsVoiceId || '21m00Tcm4TlvDq8ikWAM').trim();
+        if (trimmedKey.length > 5) {
+          try {
+            setVoiceStatus('Streaming from ElevenLabs API...');
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 8000);
+            const res = await fetch(
+              `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(trimmedVoiceId)}`,
+              {
+                method: 'POST',
+                headers: {
+                  'xi-api-key': trimmedKey,
+                  'Content-Type': 'application/json',
+                  Accept: 'audio/mpeg',
+                },
+                body: JSON.stringify({
+                  text: cleanText,
+                  model_id: 'eleven_turbo_v2_5',
+                  voice_settings: {
+                    stability: 0.55,
+                    similarity_boost: 0.8,
+                  },
+                }),
+                signal: controller.signal,
+              }
+            );
+            clearTimeout(timeoutId);
+            if (!res.ok) {
+              const errBody = await res.text().catch(() => '');
+              throw new Error(`ElevenLabs ${res.status}: ${errBody}`);
+            }
+            const audioBlob = await res.blob();
+            if (!speechLockRef.current) return;
+            const audioUrl = URL.createObjectURL(audioBlob);
+            const audio = new Audio(audioUrl);
+            audioRef.current = audio;
+            setVoiceStatus(isVerificationTest ? 'ElevenLabs API Verified ✓' : 'ElevenLabs Voice Active');
+            audio.onended = () => {
+              URL.revokeObjectURL(audioUrl);
+              finishPlayback();
+            };
+            audio.onerror = () => {
+              URL.revokeObjectURL(audioUrl);
+              speechLockRef.current = false;
+              setIsSpeakingAudio(false);
+            };
+            await audio.play();
+            return;
+          } catch (err) {
+            setVoiceStatus('ElevenLabs Error • Check Key / Voice ID');
+            if (isVerificationTest) {
+              finishPlayback();
+              return;
+            }
+          }
+        }
+
+        // 2. High-Fidelity Human Neural Voice via Gemini 2.5 Flash TTS
         try {
           const apiKey = '';
           const ttsUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`;
@@ -1142,6 +1209,7 @@
               const wavUrl = pcmToWavUrl(inlineData.data, 24000);
               const audio = new Audio(wavUrl);
               audioRef.current = audio;
+              if (!trimmedKey) setVoiceStatus('Studio Neural Voice Active');
               audio.onended = finishPlayback;
               audio.onerror = finishPlayback;
               await audio.play();
@@ -1150,7 +1218,7 @@
           }
         } catch (e) {}
 
-        // 2. Instant Natural Browser Neural Fallback
+        // 3. Instant Natural Browser Neural Fallback
         if (typeof window !== 'undefined' && 'speechSynthesis' in window && speechLockRef.current) {
           const utter = new SpeechSynthesisUtterance(cleanText);
           const voices = window.speechSynthesis.getVoices();
@@ -2290,15 +2358,57 @@ Answer the student's question directly, thoroughly, and clearly in a friendly co
             </nav>
 
             {/* Clean Session Reset Bar */}
-            <div className="mx-3.5 mt-auto mb-4 px-4 py-3 rounded-full bg-[#F8F6F0] border border-[#212531]/10 flex items-center justify-between text-[11px] text-[#212531]/60">
-              <span>Progress auto-saved</span>
-              <button
-                type="button"
-                onClick={handleResetProgress}
-                className="text-[#212531] font-semibold hover:underline cursor-pointer flex items-center gap-1"
-              >
-                <Icon name="rotate" className="w-3 h-3" /> Reset
-              </button>
+            <div className="mx-3.5 mt-auto mb-4 p-4 rounded-[24px] bg-[#F8F6F0] border border-[#212531]/10 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#212531]/75 flex items-center gap-1.5">
+                  <Icon name="volume" className="w-3.5 h-3.5 text-[#A855F7]" />
+                  ElevenLabs Voice
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    playNaturalVoice(
+                      'Welcome to PTE Studio. Your ElevenLabs audio coach is calibrated and ready.',
+                      true
+                    )
+                  }
+                  className="px-3 py-1 rounded-full bg-[#212531] text-[#CA8BF6] text-[10px] font-bold hover:opacity-90 cursor-pointer"
+                >
+                  {isSpeakingAudio ? 'Playing...' : 'Test Voice'}
+                </button>
+              </div>
+              <p className="text-[11px] text-[#212531]/65 truncate">{voiceStatus}</p>
+              <input
+                type="password"
+                value={elevenLabsKey}
+                onChange={(e) => {
+                  setElevenLabsKey(e.target.value);
+                  setVoiceStatus(
+                    e.target.value.trim().length > 5
+                      ? 'ElevenLabs Key Entered • Click Test Voice'
+                      : 'Studio Neural Voice Ready'
+                  );
+                }}
+                placeholder="Paste ElevenLabs API Key..."
+                className="w-full px-3.5 py-1.5 rounded-full bg-white border border-[#212531]/15 text-xs text-[#212531] placeholder-[#212531]/40 focus:outline-none focus:border-[#CA8BF6]"
+              />
+              <input
+                type="text"
+                value={elevenLabsVoiceId}
+                onChange={(e) => setElevenLabsVoiceId(e.target.value)}
+                placeholder="Voice ID (e.g. 21m00Tcm4TlvDq8ikWAM)"
+                className="w-full px-3.5 py-1.5 rounded-full bg-white border border-[#212531]/15 text-xs text-[#212531] placeholder-[#212531]/40 focus:outline-none focus:border-[#CA8BF6]"
+              />
+              <div className="pt-1 flex items-center justify-between text-[11px] text-[#212531]/60 border-t border-[#212531]/10">
+                <span>Progress auto-saved</span>
+                <button
+                  type="button"
+                  onClick={handleResetProgress}
+                  className="text-[#212531] font-semibold hover:underline cursor-pointer flex items-center gap-1"
+                >
+                  <Icon name="rotate" className="w-3 h-3" /> Reset
+                </button>
+              </div>
             </div>
           </aside>
 
