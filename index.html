@@ -1,0 +1,3203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PTE Studio — AI Exam Coach & Predictive Pacing Platform</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- React 18 & Babel Standalone for zero-build GitHub Pages deployment -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <!-- Google Fonts: Be Vietnam Pro -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet" />
+  <style>
+    @font-face {
+      font-family: 'AgradirRegular';
+      src: local('Agradir Regular'), local('Agrandir Regular'), local('Agradir'), local('Agrandir');
+      font-weight: 400 700;
+      font-stretch: normal;
+    }
+    body {
+      font-family: 'Be Vietnam Pro', sans-serif;
+      color: #212531;
+      background-color: #F8F6F0;
+      margin: 0;
+    }
+    .font-title {
+      font-family: 'AgradirRegular', 'Be Vietnam Pro', sans-serif;
+      font-stretch: normal;
+      letter-spacing: -0.02em;
+    }
+    .tirus-canvas {
+      background-color: #F8F6F0;
+    }
+    .genz-gradient-pill {
+      background: linear-gradient(120deg, #CA8BF6 0%, #E879F9 52%, #F9A8D4 100%);
+    }
+  </style>
+</head>
+<body class="tirus-canvas">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+
+    // ============================================================================
+    // COOKIE & LOCAL STORAGE PERSISTENCE ENGINE (SURVIVES PAGE RELOADS)
+    // ============================================================================
+    const STORAGE_KEY = 'pte_studio_session_v3';
+
+    function setCookie(name, value, days = 90) {
+      try {
+        const expires = new Date(Date.now() + days * 864e5).toUTCString();
+        document.cookie = `${name}=${encodeURIComponent(value)}; expires=${expires}; path=/; SameSite=Lax`;
+      } catch (e) {}
+    }
+
+    function getCookie(name) {
+      try {
+        const match = document.cookie.match(new RegExp('(?:^|; )' + name.replace(/([.$?*|{}()[\]\\/+^])/g, '\\$1') + '=([^;]*)'));
+        return match ? decodeURIComponent(match[1]) : null;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function saveSessionState(stateObj) {
+      try {
+        const serialized = JSON.stringify(stateObj);
+        localStorage.setItem(STORAGE_KEY, serialized);
+        // Also mirror compact checkpoint in browser cookie for reload resilience
+        const compactCookie = JSON.stringify({
+          onboarded: stateObj.onboarded,
+          studentName: stateObj.studentName,
+          estimatedScore: stateObj.estimatedScore,
+          selectedGoal: stateObj.selectedGoal,
+          testDate: stateObj.testDate,
+          completedOverviewIds: stateObj.completedOverviewIds,
+          completedStage2Videos: stateObj.completedStage2Videos,
+          stage2UnlockedManual: stateObj.stage2UnlockedManual,
+        });
+        setCookie('pte_studio_ckpt', compactCookie, 90);
+      } catch (e) {}
+    }
+
+    function loadSessionState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) return JSON.parse(raw);
+        const cookieRaw = getCookie('pte_studio_ckpt');
+        if (cookieRaw) return JSON.parse(cookieRaw);
+      } catch (e) {}
+      return null;
+    }
+
+    // ============================================================================
+    // INLINE SVG ICONS (ZERO EXTERNAL ICON DEPENDENCY FOR INSTANT LOAD)
+    // ============================================================================
+    const Icon = ({ name, className = 'w-4 h-4' }) => {
+      const icons = {
+        play: <polygon points="5 3 19 12 5 21 5 3" fill="currentColor" />,
+        square: <rect x="4" y="4" width="16" height="16" rx="2" fill="currentColor" />,
+        send: <><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></>,
+        volume: <><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><path d="M15.54 8.46a5 5 0 0 1 0 7.07" /><path d="M19.07 4.93a10 10 0 0 1 0 14.14" /></>,
+        mic: <><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="23" /><line x1="8" y1="23" x2="16" y2="23" /></>,
+        checkCircle: <><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" /></>,
+        xCircle: <><circle cx="12" cy="12" r="10" /><line x1="15" y1="9" x2="9" y2="15" /><line x1="9" y1="9" x2="15" y2="15" /></>,
+        clock: <><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></>,
+        sparkles: <><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" /></>,
+        book: <><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" /><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" /></>,
+        chart: <><line x1="18" y1="20" x2="18" y2="10" /><line x1="12" y1="20" x2="12" y2="4" /><line x1="6" y1="20" x2="6" y2="14" /></>,
+        chat: <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />,
+        lock: <><rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></>,
+        unlock: <><rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 9.9-1" /></>,
+        chevronRight: <polyline points="9 18 15 12 9 6" />,
+        chevronLeft: <polyline points="15 18 9 12 15 6" />,
+        arrowUp: <><line x1="12" y1="19" x2="12" y2="5" /><polyline points="5 12 12 5 19 12" /></>,
+        arrowDown: <><line x1="12" y1="5" x2="12" y2="19" /><polyline points="19 12 12 19 5 12" /></>,
+        calendar: <><rect x="3" y="4" width="18" height="18" rx="2" ry="2" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" /></>,
+        check: <polyline points="20 6 9 17 4 12" />,
+        rotate: <><polyline points="1 4 1 10 7 10" /><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" /></>,
+      };
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+          {icons[name]}
+        </svg>
+      );
+    };
+
+    // ============================================================================
+    // OFFICIAL PTE QUESTION TYPES, TIME RULES & CURRICULUM METADATA
+    // ============================================================================
+    const PTE_QUESTION_TYPES = [
+      { id: 'RA', name: 'Read Aloud', skill: 'Speaking', stage: 2, difficulty: 'core', hasTaskReq: true, prepTime: 35, answerTime: 35, timeRule: '30–40s to prepare and 30–40s to speak depending on text length.' },
+      { id: 'RS', name: 'Repeat Sentence', skill: 'Speaking', stage: 2, difficulty: 'core', hasTaskReq: true, prepTime: 0, answerTime: 15, timeRule: 'Start immediately after audio ends; maximum 15 seconds to answer.' },
+      { id: 'DI', name: 'Describe Image', skill: 'Speaking', stage: 2, difficulty: 'core', hasTaskReq: true, prepTime: 25, answerTime: 40, timeRule: '25 seconds to prepare, followed by 40 seconds to speak.' },
+      { id: 'RL', name: 'Retell Lecture', skill: 'Speaking', stage: 2, difficulty: 'core', hasTaskReq: true, prepTime: 10, answerTime: 40, timeRule: '10 seconds to prepare after recording ends, then 40 seconds to speak.' },
+      { id: 'ASQ', name: 'Answer Short Question', skill: 'Speaking', stage: 1, difficulty: 'easy', hasTaskReq: true, prepTime: 0, answerTime: 10, timeRule: 'Almost no preparation time; answer within a maximum of 10 seconds.' },
+      { id: 'SGD', name: 'Summarize Group Discussion', skill: 'Speaking', stage: 2, difficulty: 'core', hasTaskReq: true, prepTime: 10, answerTime: 120, timeRule: '10 seconds to prepare after discussion ends, up to 2 minutes (120s) to speak.' },
+      { id: 'RTS', name: 'Respond to a Situation', skill: 'Speaking', stage: 2, difficulty: 'core', hasTaskReq: true, prepTime: 10, answerTime: 40, timeRule: '10 seconds to prepare and 40 seconds to complete your response.' },
+      { id: 'SWT', name: 'Summarize Written Text', skill: 'Writing', stage: 2, difficulty: 'core', hasTaskReq: false, prepTime: 0, answerTime: 600, timeRule: '10 minutes total; finish 2 minutes early to carefully check grammar and single-sentence rule.' },
+      { id: 'WE', name: 'Write Essay', skill: 'Writing', stage: 2, difficulty: 'core', hasTaskReq: false, prepTime: 0, answerTime: 1200, timeRule: '20 minutes total; finish 2 minutes early to proofread spelling, structure, and word count (200–300 words).' },
+      { id: 'FIB_RW', name: 'Fill in the Blanks (Dropdown)', skill: 'Reading', stage: 2, difficulty: 'core', hasTaskReq: false, prepTime: 0, answerTime: 150, timeRule: 'High score weight: spend 2 to 2.5 minutes per question.' },
+      { id: 'MCQ_M_R', name: 'Multiple Choice, Multiple Answers (R)', skill: 'Reading', stage: 2, difficulty: 'core', hasTaskReq: false, prepTime: 0, answerTime: 60, timeRule: '30 seconds to 1 minute max; make your best choice and move on even if unfinished.' },
+      { id: 'RO', name: 'Reorder Paragraphs', skill: 'Reading', stage: 2, difficulty: 'core', hasTaskReq: false, prepTime: 0, answerTime: 120, timeRule: '1.5 to 2 minutes max to save time for Drag & Drop.' },
+      { id: 'FIB_R', name: 'Fill in the Blanks (Drag & Drop)', skill: 'Reading', stage: 2, difficulty: 'core', hasTaskReq: false, prepTime: 0, answerTime: 120, timeRule: '1.5 to 2 minutes per question; passages are shorter than Dropdown.' },
+      { id: 'MCQ_S_R', name: 'Multiple Choice, Single Answer (R)', skill: 'Reading', stage: 1, difficulty: 'easy', hasTaskReq: false, prepTime: 0, answerTime: 60, timeRule: 'Final Reading task; use remaining section time wisely (~1 minute).' },
+      { id: 'SST', name: 'Summarize Spoken Text', skill: 'Listening', stage: 2, difficulty: 'core', hasTaskReq: true, prepTime: 0, answerTime: 600, timeRule: '10 minutes fixed per item (50–70 words).' },
+      { id: 'MCQ_M_L', name: 'Multiple Choice, Multiple Answers (L)', skill: 'Listening', stage: 2, difficulty: 'core', hasTaskReq: false, prepTime: 0, answerTime: 30, timeRule: 'Answer immediately after recording stops; low score weight.' },
+      { id: 'FIB_L', name: 'Fill in the Blanks (Listening)', skill: 'Listening', stage: 2, difficulty: 'core', hasTaskReq: false, prepTime: 0, answerTime: 30, timeRule: 'Spend ~30 seconds checking spelling after audio ends, then move on.' },
+      { id: 'HCS', name: 'Highlight Correct Summary', skill: 'Listening', stage: 2, difficulty: 'core', hasTaskReq: false, prepTime: 0, answerTime: 25, timeRule: 'Select immediately after recording stops to preserve time for WFD.' },
+      { id: 'MCQ_S_L', name: 'Multiple Choice, Single Answer (L)', skill: 'Listening', stage: 1, difficulty: 'easy', hasTaskReq: false, prepTime: 0, answerTime: 25, timeRule: 'Choose immediately after audio stops; low score contribution.' },
+      { id: 'SMW', name: 'Select Missing Word', skill: 'Listening', stage: 1, difficulty: 'easy', hasTaskReq: false, prepTime: 0, answerTime: 20, timeRule: 'Select immediately when the beep ends; do not linger.' },
+      { id: 'HIW', name: 'Highlight Incorrect Words', skill: 'Listening', stage: 1, difficulty: 'easy', hasTaskReq: false, prepTime: 0, answerTime: 20, timeRule: 'Follow along live during audio and submit right after recording ends.' },
+      { id: 'WFD', name: 'Write From Dictation', skill: 'Listening', stage: 2, difficulty: 'core', hasTaskReq: false, prepTime: 0, answerTime: 60, timeRule: '~1 to 1.5 minutes per item depending on remaining Listening time; highest score weight.' },
+    ];
+
+    const STAGE_1_OVERVIEW_VIDEOS = [
+      { id: 'ov-1', title: '1. How to Book Your PTE Academic Exam', duration: '04:20', category: 'Overview', summary: 'Step-by-step Pearson portal registration, test center check-in ID rules, and rescheduling policies.' },
+      { id: 'ov-2', title: '2. Complete PTE Test Format & 22 Question Types', duration: '07:45', category: 'Overview', summary: 'Walkthrough of Part 1 (Speaking & Writing), Part 2 (Reading), and Part 3 (Listening).' },
+      { id: 'ov-3', title: '3. Automated AI Scoring System Explained', duration: '06:15', category: 'Overview', summary: 'How Pearson AI evaluates Content, Form, Oral Fluency, Pronunciation, and Enabling Skills.' },
+      { id: 'ov-4', title: '4. Cross-Module Score Contribution Matrix', duration: '08:10', category: 'Overview', summary: 'Which high-yield tasks (RA, RS, WFD, FIB) drive 70%+ of your Reading, Writing, and Listening scores.' },
+      { id: 'ov-5', title: '5. Master Time Management & Pacing Blueprint', duration: '06:50', category: 'Overview', summary: 'Exact second-by-second pacing rules across Reading and Listening to never run out of time on WFD.' },
+    ];
+
+    const GOAL_TIERS = [
+      { id: 'competent', label: 'Competent', range: '54 – 75', min: 54, max: 75, badge: 'Skilled Migration & Standard Entry' },
+      { id: 'proficient', label: 'Proficient', range: '76 – 87', min: 76, max: 87, badge: '10 Points Migration / Top Universities' },
+      { id: 'superior', label: 'Superior', range: '88 – 90', min: 88, max: 90, badge: '20 Points Maximum / Near-Native Mastery' },
+    ];
+
+    // ============================================================================
+    // 10-QUESTION MULTI-SKILL PLACEMENT DIAGNOSTIC
+    // ============================================================================
+    const PLACEMENT_QUESTIONS = [
+      {
+        id: 'diag-1',
+        part: 'Part 1: Reading & Listening',
+        type: 'Reading • Grammar & Collocation',
+        prompt: 'Select the most academically appropriate word to complete the sentence:\n"Rapid urbanization has placed unprecedented ______ on municipal water infrastructure across coastal megacities."',
+        options: ['strain', 'strenuous', 'straining', 'strained'],
+        answer: 0,
+      },
+      {
+        id: 'diag-2',
+        part: 'Part 1: Reading & Listening',
+        type: 'Reading • Academic Vocabulary',
+        prompt: 'Choose the best word for the blank:\n"Although the initial clinical trial yielded promising results, researchers cautioned that larger longitudinal studies are needed to ______ the findings."',
+        options: ['corroborate', 'fluctuate', 'alleviate', 'deteriorate'],
+        answer: 0,
+      },
+      {
+        id: 'diag-3',
+        part: 'Part 1: Reading & Listening',
+        type: 'Listening • Audio Comprehension',
+        audioScript: 'While renewable solar capacity has expanded exponentially over the past decade, grid intermittency remains the primary bottleneck preventing full fossil-fuel displacement.',
+        prompt: 'Listen to the short lecture excerpt. What is identified as the main obstacle to replacing fossil fuels completely?',
+        options: ['High manufacturing cost of solar panels', 'Grid intermittency', 'Lack of government subsidies', 'Shortage of lithium'],
+        answer: 1,
+      },
+      {
+        id: 'diag-4',
+        part: 'Part 1: Reading & Listening',
+        type: 'Listening • Select Missing Word',
+        audioScript: 'Before submitting your peer-reviewed manuscript, ensure that all statistical tables are clearly labeled and every external citation appears in the final [BEEP].',
+        prompt: 'Listen to the recording and choose the word that best replaces the final beep:',
+        options: ['bibliography', 'hypothesis', 'microscope', 'curriculum'],
+        answer: 0,
+      },
+      {
+        id: 'diag-5',
+        part: 'Part 1: Reading & Listening',
+        type: 'Reading • Logical Cohesion',
+        prompt: 'Which transition phrase best connects these two sentences?\n"Global semiconductor demand surged by 24% in Q3. ______, lead times for automotive microcontrollers stretched beyond forty weeks."',
+        options: ['Consequently', 'Nevertheless', 'Conversely', 'Alternatively'],
+        answer: 0,
+      },
+      {
+        id: 'diag-6',
+        part: 'Part 2: Writing, Speaking & Pacing Strategy',
+        type: 'Writing • Summarize Written Text Rule',
+        prompt: 'Which rule is mandatory for achieving a high Form & Grammar score in PTE Summarize Written Text?',
+        options: [
+          'Write a single complete sentence between 5 and 75 words',
+          'Write three bullet points totaling 150 words',
+          'Copy two full paragraphs directly from the passage',
+          'Include personal opinions and rhetorical questions',
+        ],
+        answer: 0,
+      },
+      {
+        id: 'diag-7',
+        part: 'Part 2: Writing, Speaking & Pacing Strategy',
+        type: 'Speaking • Oral Fluency & Scoring',
+        prompt: 'In Read Aloud and Repeat Sentence, what factor damages your automated AI Speaking score the most?',
+        options: [
+          'Hesitations, self-corrections, and unnatural pauses over 3 seconds',
+          'Speaking with a natural regional accent',
+          'Maintaining a steady, natural pace',
+          'Using clear word stress on content words',
+        ],
+        answer: 0,
+      },
+      {
+        id: 'diag-8',
+        part: 'Part 2: Writing, Speaking & Pacing Strategy',
+        type: 'Speaking • New Task Timing (SGD)',
+        prompt: 'In Summarize Group Discussion (SGD), how much preparation time and speaking time are you given?',
+        options: [
+          '10 seconds to prepare and up to 2 minutes (120s) to speak',
+          '25 seconds to prepare and 40 seconds to speak',
+          '0 seconds to prepare and 15 seconds to speak',
+          '15 seconds to prepare and 60 seconds to speak',
+        ],
+        answer: 0,
+      },
+      {
+        id: 'diag-9',
+        part: 'Part 2: Writing, Speaking & Pacing Strategy',
+        type: 'Reading • Time Allocation Rule',
+        prompt: 'Why should you spend no more than 1.5–2 minutes on Reorder Paragraphs?',
+        options: [
+          'To preserve enough time for high-scoring Fill in the Blanks (Drag & Drop)',
+          'Because Reorder Paragraphs carries zero points',
+          'Because the screen locks after 90 seconds automatically',
+          'Because you are penalized for reading the whole text',
+        ],
+        answer: 0,
+      },
+      {
+        id: 'diag-10',
+        part: 'Part 2: Writing, Speaking & Pacing Strategy',
+        type: 'Listening • End-of-Test Strategy',
+        prompt: 'If you have 5 minutes remaining in Listening and 3 Write From Dictation (WFD) items left, how should you pace them?',
+        options: [
+          'Spend ~1 minute on the first item and ~1.5–2 minutes each on the remaining two',
+          'Spend 4 minutes on the first item and skip the rest',
+          'Submit blank answers to finish early',
+          'Spend 10 seconds total on all three',
+        ],
+        answer: 0,
+      },
+    ];
+
+    // ============================================================================
+    // LOCALIZED NON-REPEATING QUESTION BANK (INSTANT LOAD, ZERO LATENCY)
+    // ============================================================================
+    const QUESTION_BANK = [
+      {
+        id: 'q-asq-1',
+        typeId: 'ASQ',
+        stage: 1,
+        difficulty: 'easy',
+        mode: 'speaking',
+        prompt: 'Listen to the question and give a short, direct answer (1–3 words).',
+        audioText: 'What do we call the frozen water that falls from clouds in winter?',
+        modelAnswer: 'Snow',
+        acceptableAnswers: ['snow', 'snowflake', 'snowfall'],
+        stepByStep: [
+          'Identify the key nouns: "frozen water", "clouds", "winter".',
+          'Respond immediately within 1–2 seconds of the beep without filler words.',
+          'Say simply: "Snow" (articles like "a/the" are optional).',
+        ],
+      },
+      {
+        id: 'q-asq-2',
+        typeId: 'ASQ',
+        stage: 1,
+        difficulty: 'easy',
+        mode: 'speaking',
+        prompt: 'Listen to the question and give a short, direct answer (1–3 words).',
+        audioText: 'What instrument is used by doctors to listen to a patient’s heartbeat?',
+        modelAnswer: 'Stethoscope',
+        acceptableAnswers: ['stethoscope', 'a stethoscope'],
+        stepByStep: [
+          'Focus on "doctors" and "listen to a heartbeat".',
+          'Answer clearly and concisely: "A stethoscope" or "Stethoscope".',
+        ],
+      },
+      {
+        id: 'q-asq-3',
+        typeId: 'ASQ',
+        stage: 1,
+        difficulty: 'easy',
+        mode: 'speaking',
+        prompt: 'Listen to the question and give a short, direct answer (1–3 words).',
+        audioText: 'What do we call a period of one hundred years?',
+        modelAnswer: 'Century',
+        acceptableAnswers: ['century', 'a century'],
+        stepByStep: [
+          'Listen for the number "one hundred years".',
+          'Respond immediately: "A century" or "Century".',
+        ],
+      },
+      {
+        id: 'q-mcqs-r-1',
+        typeId: 'MCQ_S_R',
+        stage: 1,
+        difficulty: 'easy',
+        mode: 'mcq_single',
+        passage:
+          'Bioluminescent marine organisms produce light through a chemical reaction involving luciferin and the enzyme luciferase. Unlike incandescent bulbs, which waste most energy as heat, bioluminescence is nearly 100% efficient "cold light," enabling deep-sea species to attract prey, deter predators, and communicate in pitch-black waters.',
+        prompt: 'According to the passage, why is bioluminescence referred to as "cold light"?',
+        options: [
+          'It only occurs in sub-zero polar oceans',
+          'It generates light with virtually no heat loss',
+          'It relies on frozen crystals inside marine cells',
+          'It absorbs thermal energy from deep-sea vents',
+        ],
+        correctIndex: 1,
+        whyWrongMap: {
+          0: 'The text mentions "deep-sea species", not polar sub-zero temperatures.',
+          2: 'Light is created by a chemical reaction (luciferin + luciferase), not frozen crystals.',
+          3: 'Deep-sea vents are not mentioned anywhere in the text.',
+        },
+        stepByStep: [
+          'Scan the passage for the exact quotation "cold light".',
+          'Read the clause right before it: "Unlike incandescent bulbs, which waste most energy as heat, bioluminescence is nearly 100% efficient".',
+          'Match "virtually no heat loss" to Option B.',
+        ],
+      },
+      {
+        id: 'q-smw-1',
+        typeId: 'SMW',
+        stage: 1,
+        difficulty: 'easy',
+        mode: 'mcq_single',
+        audioText:
+          'When migrating birds navigate thousands of miles across open oceans without visual landmarks, they rely on specialized proteins in their eyes that allow them to sense the Earth’s magnetic [BEEP].',
+        prompt: 'Select the missing word that completes the recording:',
+        options: ['field', 'core', 'gravity', 'atmosphere'],
+        correctIndex: 0,
+        whyWrongMap: {
+          1: '"Magnetic core" is not the standard scientific collocation for navigation.',
+          2: 'Gravity is distinct from magnetism.',
+          3: 'Birds navigate using the Earth’s magnetic field, not atmosphere.',
+        },
+        stepByStep: [
+          'Listen for the collocation preceding the beep: "Earth’s magnetic ___".',
+          'Select "field" immediately when the audio ends to save Listening time.',
+        ],
+      },
+      {
+        id: 'q-hiw-1',
+        typeId: 'HIW',
+        stage: 1,
+        difficulty: 'easy',
+        mode: 'hiw',
+        audioText:
+          'Modern urban planners increasingly prioritize walkable neighborhoods because reducing daily car commutes lowers carbon emissions and strengthens local retail economies.',
+        transcriptWords: [
+          'Modern', 'urban', 'planners', 'rarely', 'prioritize', 'walkable', 'neighborhoods',
+          'because', 'increasing', 'daily', 'car', 'commutes', 'lowers', 'carbon',
+          'emissions', 'and', 'weakens', 'local', 'retail', 'economies.'
+        ],
+        incorrectIndices: [3, 8, 16],
+        stepByStep: [
+          'Move your cursor word-by-word in sync with the speaker’s voice.',
+          'Click only words that differ from the spoken audio: "rarely" (spoken: increasingly), "increasing" (spoken: reducing), and "weakens" (spoken: strengthens).',
+          'Avoid guessing—wrong clicks carry negative marking in Highlight Incorrect Words.',
+        ],
+      },
+      {
+        id: 'q-mcqm-r-1',
+        typeId: 'MCQ_M_R',
+        stage: 2,
+        difficulty: 'core',
+        mode: 'mcq_multiple',
+        passage:
+          'Vertical farming inside climate-controlled urban warehouses uses aeroponic misting systems that cut freshwater consumption by up to 95% compared to open-field agriculture. While leafy greens and herbs thrive year-round without pesticides, high LED electricity demands and the current inability to economically cultivate staple calorie crops such as wheat or rice limit widespread replacement of traditional farms.',
+        prompt:
+          'Read the text and answer the question by selecting all the correct responses. More than one response is correct.',
+        questionStem: 'Which of the following statements about vertical farming are supported by the passage?',
+        options: [
+          'Aeroponic systems significantly reduce freshwater usage compared to conventional farming.',
+          'Vertical farms have already replaced traditional agriculture for global wheat production.',
+          'Crops grown indoors require no chemical pesticides.',
+          'Electricity costs for artificial lighting remain an operational challenge.',
+          'Vertical farming can only operate during summer months.',
+        ],
+        correctIndices: [0, 2, 3],
+        whyWrongMap: {
+          1: 'The passage states vertical farms are currently unable to economically cultivate staple crops like wheat or rice.',
+          4: 'The passage states crops thrive "year-round", not only during summer.',
+        },
+        stepByStep: [
+          'Check Option A: "cut freshwater consumption by up to 95%" -> Correct.',
+          'Check Option B: Passage says inability to cultivate wheat/rice -> Incorrect (negative marking applies!).',
+          'Check Option C: "thrive year-round without pesticides" -> Correct.',
+          'Check Option D: "high LED electricity demands... limit widespread replacement" -> Correct.',
+        ],
+      },
+      {
+        id: 'q-mcqm-l-1',
+        typeId: 'MCQ_M_L',
+        stage: 2,
+        difficulty: 'core',
+        mode: 'mcq_multiple',
+        audioText:
+          'During the nineteenth-century expansion of public libraries, municipal funding was frequently paired with private philanthropic endowments. Although critics initially feared free book lending would hurt commercial booksellers, literacy rates climbed steadily and evening lecture series turned local libraries into vital community education hubs.',
+        prompt:
+          'Listen to the recording and answer the question by selecting all the correct responses. You will need to select more than one response.',
+        questionStem: 'According to the speaker, what were the outcomes of expanding public libraries in the 19th century?',
+        options: [
+          'Commercial booksellers went completely bankrupt within five years.',
+          'Public literacy rates increased steadily over time.',
+          'Libraries became community education centers through evening lectures.',
+          'All private philanthropic donations were banned by city governments.',
+        ],
+        correctIndices: [1, 2],
+        whyWrongMap: {
+          0: 'Critics only "feared" this outcome; the speaker does not state booksellers went bankrupt.',
+          3: 'Municipal funding was "paired with" private philanthropic endowments, not banned.',
+        },
+        stepByStep: [
+          'Focus on confirmed outcomes after "Although critics initially feared...".',
+          'Select Option B ("literacy rates climbed steadily") and Option C ("vital community education hubs").',
+          'Avoid guessing uncertain options because Multiple Choice, Multiple Answers deducts points for wrong selections.',
+        ],
+      },
+      {
+        id: 'q-fib-rw-1',
+        typeId: 'FIB_RW',
+        stage: 2,
+        difficulty: 'core',
+        mode: 'fib_dropdown',
+        prompt: 'Below is a text with blanks. Click on each blank, a list of choices will appear. Select the appropriate answer choice for each blank.',
+        segments: [
+          'Archaeological evidence suggests that early agricultural communities ',
+          {
+            blankId: 0,
+            options: ['emerged', 'submerged', 'diverged', 'converged'],
+            answer: 'emerged',
+            whyWrong: '"Emerged" means came into existence; the other verbs describe sinking or directional movement.',
+          },
+          ' independently across several river valleys around 10,000 years ago. As crop yields became more ',
+          {
+            blankId: 1,
+            options: ['predictable', 'vulnerable', 'negligible', 'reversible'],
+            answer: 'predictable',
+            whyWrong: 'Reliable, "predictable" harvests enabled permanent settlements.',
+          },
+          ', populations expanded rapidly, leading to specialized craftsmanship and ',
+          {
+            blankId: 2,
+            options: ['complex', 'fragile', 'obscure', 'dormant'],
+            answer: 'complex',
+            whyWrong: '"Complex" accurately describes advanced social hierarchies.',
+          },
+          ' social hierarchies.',
+        ],
+        stepByStep: [
+          'Blank 1: Look at the context "early agricultural communities ___ around 10,000 years ago" -> "emerged" fits historically.',
+          'Blank 2: Population expansion requires steady food supply -> "predictable" yields.',
+          'Blank 3: Specialization leads to structured, "complex" social hierarchies.',
+        ],
+      },
+      {
+        id: 'q-fib-r-1',
+        typeId: 'FIB_R',
+        stage: 2,
+        difficulty: 'core',
+        mode: 'fib_drag',
+        prompt: 'In the text below some words are missing. Drag words from the box below to the appropriate place in the text (or click a word then click a blank).',
+        segments: [
+          'Photosynthesis converts solar energy into chemical energy stored in glucose molecules. During this ',
+          { blankId: 0, answer: 'process' },
+          ', chlorophyll absorbs sunlight and splits water molecules, releasing oxygen as a vital ',
+          { blankId: 1, answer: 'byproduct' },
+          ' that sustains aerobic life on Earth. Without continuous carbon ',
+          { blankId: 2, answer: 'fixation' },
+          ' by plants and phytoplankton, atmospheric carbon dioxide would rise dramatically.',
+        ],
+        wordBank: ['process', 'byproduct', 'fixation', 'erosion', 'catalyst', 'fragment'],
+        stepByStep: [
+          'Blank 1 ("During this ___"): Needs a singular noun referring to photosynthesis -> "process".',
+          'Blank 2 ("oxygen as a vital ___"): Oxygen is produced alongside glucose -> "byproduct".',
+          'Blank 3 ("carbon ___"): Standard biological collocation -> "carbon fixation".',
+        ],
+      },
+      {
+        id: 'q-ro-1',
+        typeId: 'RO',
+        stage: 2,
+        difficulty: 'core',
+        mode: 'reorder',
+        prompt: 'The text boxes in the left panel have been placed in a random order. Restore the original order by moving them to the right panel.',
+        items: [
+          { id: 'A', text: 'In 1928, Scottish bacteriologist Alexander Fleming noticed that a mold contaminating a Petri dish had destroyed surrounding Staphylococcus bacteria.' },
+          { id: 'B', text: 'He isolated the active antibacterial substance from the Penicillium fungus and named it penicillin.' },
+          { id: 'C', text: 'However, large-scale clinical production remained elusive until Howard Florey and Ernst Chain developed purification techniques a decade later.' },
+          { id: 'D', text: 'By the mid-1940s, mass-produced penicillin had transformed modern medicine by curing previously fatal bacterial infections.' },
+        ],
+        correctOrder: ['A', 'B', 'C', 'D'],
+        stepByStep: [
+          'Topic Sentence (A): Introduces the 1928 discovery and full name "Alexander Fleming".',
+          'Pair A → B: Pronoun "He" in B refers directly to Alexander Fleming in A.',
+          'Pair B → C: "However" contrasts Fleming’s discovery with the challenge of mass production.',
+          'Pair C → D: Chronological progression from "a decade later" (1938) to "By the mid-1940s".',
+        ],
+      },
+      {
+        id: 'q-ra-1',
+        typeId: 'RA',
+        stage: 2,
+        difficulty: 'core',
+        mode: 'speaking',
+        prompt: 'Look at the text below. In 35 seconds, you must read this text aloud as naturally and clearly as possible. You have 35 seconds to read aloud.',
+        readingText:
+          'Sustainable urban architecture integrates passive solar heating, green roofs, and rainwater harvesting to minimize ecological footprints while enhancing indoor air quality for city residents.',
+        modelAnswer:
+          'Sustainable urban architecture integrates passive solar heating, green roofs, and rainwater harvesting to minimize ecological footprints while enhancing indoor air quality for city residents.',
+        stepByStep: [
+          'Chunk the sentence at natural punctuation: "...passive solar heating, / green roofs, / and rainwater harvesting..."',
+          'Stress key content words: "Sustainable", "architecture", "passive", "ecological", "enhancing".',
+          'Keep a smooth, steady rhythm without pausing for more than 1 second.',
+        ],
+      },
+      {
+        id: 'q-rs-1',
+        typeId: 'RS',
+        stage: 2,
+        difficulty: 'core',
+        mode: 'speaking',
+        prompt: 'You will hear a sentence. Please repeat the sentence exactly as you hear it. You will hear the sentence only once.',
+        audioText: 'All undergraduate students must register for their laboratory seminars before Friday afternoon.',
+        modelAnswer: 'All undergraduate students must register for their laboratory seminars before Friday afternoon.',
+        stepByStep: [
+          'Group into 3 meaning chunks: [All undergraduate students] + [must register for their laboratory seminars] + [before Friday afternoon].',
+          'Start speaking immediately when the microphone opens; prioritize smooth fluency over self-correction.',
+        ],
+      },
+      {
+        id: 'q-wfd-1',
+        typeId: 'WFD',
+        stage: 2,
+        difficulty: 'core',
+        mode: 'writing',
+        prompt: 'You will hear a sentence. Type the sentence in the box below exactly as you hear it. Write as much of the sentence as you can. You will hear the sentence only once.',
+        audioText: 'Economic growth often depends on sustained investment in public education and scientific research.',
+        modelAnswer: 'Economic growth often depends on sustained investment in public education and scientific research.',
+        stepByStep: [
+          'Check capitalization ("Economic") and final period (".").',
+          'Verify every word spelling: "sustained", "investment", "education", "scientific", "research".',
+          'Each exact matching word awards 1 point toward both Listening and Writing.',
+        ],
+      },
+      {
+        id: 'q-swt-1',
+        typeId: 'SWT',
+        stage: 2,
+        difficulty: 'core',
+        mode: 'writing',
+        passage:
+          'Remote work has reshaped corporate real estate across major financial hubs. While companies save substantially on downtown office leases and employees gain flexibility by eliminating daily commutes, organizational psychologists warn that prolonged physical separation can weaken spontaneous collaboration and mentorship among junior staff. Consequently, many enterprises are adopting structured hybrid models that combine focused home days with intentional in-office teamwork.',
+        prompt: 'Read the passage below and summarize it using one sentence. Type your response in the box at the bottom of the screen. Your response will be judged on the quality of your writing and on how well your response presents the key points in the passage. You have 10 minutes to finish this task.',
+        modelAnswer:
+          'Although remote work reduces office lease costs and increases employee flexibility, it can hinder spontaneous collaboration and mentorship, prompting many companies to adopt structured hybrid work models.',
+        stepByStep: [
+          'Include the 3 core ideas: (1) benefits of remote work (cost savings & flexibility), (2) drawback (weaker collaboration/mentorship), (3) solution (hybrid models).',
+          'Verify word count is between 5 and 75 words (model is 28 words).',
+          'Ensure there is ONLY ONE capital letter at the start and ONLY ONE full stop at the end.',
+        ],
+      },
+    ];
+
+    // ============================================================================
+    // LOCALIZED INSTANT AI COACH KNOWLEDGE ENGINE (ZERO EXTERNAL API DELAY)
+    // ============================================================================
+    function generateLocalizedCoachReply(promptText, ctx) {
+      const q = promptText.toLowerCase();
+      if (q.includes('time') || q.includes('pace') || q.includes('minute') || q.includes('second')) {
+        return `Here are your official PTE pacing targets for ${ctx.goalLabel} (${ctx.goalRange}):\n• Speaking: Read Aloud (30–40s prep/speak), Repeat Sentence (max 15s), Describe Image (25s prep / 40s speak), Retell Lecture (10s prep / 40s speak), ASQ (max 10s), Summarize Group Discussion (10s prep / 120s speak), Respond to a Situation (10s prep / 40s speak).\n• Writing: Summarize Written Text (10m total, finish 2m early), Write Essay (20m total, finish 2m early).\n• Reading & Listening: FIB Dropdown (2–2.5m), Reorder Paragraphs (1.5–2m), FIB Drag & Drop (1.5–2m), WFD (~1–1.5m each).`;
+      }
+      if (q.includes('score') || q.includes('predict') || q.includes('goal') || q.includes('target')) {
+        return `Your current predicted score is ${ctx.predictedScore}/90 (Baseline: ${ctx.baselineScore}/90), and your goal is ${ctx.goalLabel} (${ctx.goalRange}) by ${ctx.testDate} (${ctx.daysLeft} days left). Focus heavily on Read Aloud, Repeat Sentence, Reading FIB, and Write From Dictation—they contribute over 70% of your cross-module points.`;
+      }
+      if (q.includes('speak') || q.includes('fluency') || q.includes('pronunciation') || q.includes('mic')) {
+        return `For Speaking tasks, Pearson's AI prioritizes Oral Fluency and Pronunciation. Never pause for more than 2–3 seconds (the mic auto-closes after 3s of silence), avoid self-correcting mid-sentence, and speak at a steady, natural rhythm.`;
+      }
+      if (q.includes('stage') || q.includes('next') || q.includes('plan') || q.includes('flow')) {
+        return `You are currently in Stage ${ctx.stage} (${ctx.stage === 1 ? 'Days 1–2 Exam Overview & Easy Foundational Practice' : 'Full 22-Task Mastery'}). Watch your recommended lesson card above or complete the next practice item to keep advancing seamlessly!`;
+      }
+      return `Great question, ${ctx.studentName}! You're building toward ${ctx.goalLabel} (${ctx.goalRange}) with ${ctx.daysLeft} days before your exam. Continue with your active lesson or timed question above—every completed item updates your predictive score report automatically.`;
+    }
+
+    // ============================================================================
+    // MAIN APPLICATION COMPONENT
+    // ============================================================================
+    function App() {
+      const saved = useRef(loadSessionState()).current;
+
+      // --- ONBOARDING & PROFILE STATE (RESTORED FROM COOKIE / LOCALSTORAGE) ---
+      const [onboarded, setOnboarded] = useState(saved?.onboarded ?? false);
+      const [onboardingStep, setOnboardingStep] = useState(saved?.onboardingStep ?? 1);
+      const [studentName, setStudentName] = useState(saved?.studentName ?? 'Alex');
+      const [diagIndex, setDiagIndex] = useState(saved?.diagIndex ?? 0);
+      const [diagAnswers, setDiagAnswers] = useState(saved?.diagAnswers ?? {});
+      const [estimatedScore, setEstimatedScore] = useState(saved?.estimatedScore ?? 64);
+      const [selectedGoal, setSelectedGoal] = useState(saved?.selectedGoal ?? 'proficient');
+      const [testDate, setTestDate] = useState(() => {
+        if (saved?.testDate) return saved.testDate;
+        const d = new Date();
+        d.setDate(d.getDate() + 45);
+        return d.toISOString().split('T')[0];
+      });
+
+      // --- NAVIGATION & CURRICULUM STATE ---
+      const [activeTab, setActiveTab] = useState(saved?.activeTab ?? 'chat');
+      const [roadmapSkillFilter, setRoadmapSkillFilter] = useState('All');
+      const [completedOverviewIds, setCompletedOverviewIds] = useState(saved?.completedOverviewIds ?? []);
+      const [completedStage2Videos, setCompletedStage2Videos] = useState(saved?.completedStage2Videos ?? []);
+      const [stage2TypeCursor, setStage2TypeCursor] = useState(saved?.stage2TypeCursor ?? 0);
+      const [stage2UnlockedManual, setStage2UnlockedManual] = useState(saved?.stage2UnlockedManual ?? false);
+      const [videoUrls, setVideoUrls] = useState(saved?.videoUrls ?? {});
+      const [playingVideoModal, setPlayingVideoModal] = useState(null);
+
+      // --- LOCALIZED VOICE & ELEVENLABS STATE ---
+      const [elevenLabsKey, setElevenLabsKey] = useState(saved?.elevenLabsKey ?? '');
+      const [elevenLabsVoiceId, setElevenLabsVoiceId] = useState(saved?.elevenLabsVoiceId ?? '21m00Tcm4TlvDq8ikWAM');
+      const [voiceStatus, setVoiceStatus] = useState('Instant Neural Voice Ready');
+      const [isSpeakingAudio, setIsSpeakingAudio] = useState(false);
+      const audioRef = useRef(null);
+      const speechLockRef = useRef(false);
+
+      // --- CONVERSATIONAL COACH & PRACTICE SIMULATOR STATE ---
+      const [messages, setMessages] = useState(saved?.messages ?? []);
+      const [chatInput, setChatInput] = useState('');
+      const [seenQuestionIds, setSeenQuestionIds] = useState(saved?.seenQuestionIds ?? []);
+      const [activePractice, setActivePractice] = useState(saved?.activePractice ?? null);
+      const [prepCountdown, setPrepCountdown] = useState(saved?.activePractice ? 0 : 5);
+      const [elapsedSeconds, setElapsedSeconds] = useState(saved?.elapsedSeconds ?? 0);
+      const [practiceHistory, setPracticeHistory] = useState(saved?.practiceHistory ?? []);
+
+      // --- INTERACTIVE QUESTION INPUT STATES ---
+      const [selectedChoice, setSelectedChoice] = useState(null);
+      const [selectedChoicesMulti, setSelectedChoicesMulti] = useState([]);
+      const [textAnswer, setTextAnswer] = useState('');
+      const [dropdownAnswers, setDropdownAnswers] = useState({});
+      const [dragAnswers, setDragAnswers] = useState({});
+      const [selectedBankWord, setSelectedBankWord] = useState(null);
+      const [reorderSource, setReorderSource] = useState(() =>
+        saved?.activePractice?.question?.mode === 'reorder' ? [...saved.activePractice.question.items] : []
+      );
+      const [reorderTarget, setReorderTarget] = useState([]);
+      const [selectedReorderId, setSelectedReorderId] = useState(null);
+      const [hiwClickedIndices, setHiwClickedIndices] = useState([]);
+
+      // --- MICROPHONE RECORDING + LIVE SPEECH-TO-TEXT TRANSCRIPTION ---
+      const [recordingStatus, setRecordingStatus] = useState('idle');
+      const [recordingSeconds, setRecordingSeconds] = useState(0);
+      const [recordedAudioUrl, setRecordedAudioUrl] = useState(null);
+      const [spokenTranscript, setSpokenTranscript] = useState('');
+      const [interimTranscript, setInterimTranscript] = useState('');
+      const mediaRecorderRef = useRef(null);
+      const recordedChunksRef = useRef([]);
+      const recognitionRef = useRef(null);
+
+      // Derived Stage & Target Status
+      const isStage2Unlocked = completedOverviewIds.length >= STAGE_1_OVERVIEW_VIDEOS.length || stage2UnlockedManual;
+      const currentStage = isStage2Unlocked ? 2 : 1;
+      const goalObj = GOAL_TIERS.find((g) => g.id === selectedGoal) || GOAL_TIERS[1];
+      const daysUntilExam = Math.max(
+        1,
+        Math.ceil((new Date(testDate).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24))
+      );
+
+      // Predictive Score Calculation
+      const totalAttempted = practiceHistory.length;
+      const totalCorrect = practiceHistory.filter((p) => p.isCorrect).length;
+      const accuracyRate = totalAttempted > 0 ? Math.round((totalCorrect / totalAttempted) * 100) : 0;
+      const onTimeCount = practiceHistory.filter((p) => p.withinTimeRule).length;
+      const timeComplianceRate = totalAttempted > 0 ? Math.round((onTimeCount / totalAttempted) * 100) : 100;
+      const predictedExamScore = Math.min(
+        90,
+        Math.max(
+          40,
+          Math.round(
+            estimatedScore +
+              (totalAttempted > 0 ? (accuracyRate - 65) * 0.18 + (timeComplianceRate - 75) * 0.1 : 0)
+          )
+        )
+      );
+
+      // ============================================================================
+      // AUTO-SAVE COMPLETE STUDY FLOW TO COOKIES & LOCALSTORAGE ON EVERY CHANGE
+      // ============================================================================
+      useEffect(() => {
+        saveSessionState({
+          onboarded,
+          onboardingStep,
+          studentName,
+          diagIndex,
+          diagAnswers,
+          estimatedScore,
+          selectedGoal,
+          testDate,
+          activeTab,
+          completedOverviewIds,
+          completedStage2Videos,
+          stage2TypeCursor,
+          stage2UnlockedManual,
+          videoUrls,
+          elevenLabsKey,
+          elevenLabsVoiceId,
+          messages,
+          seenQuestionIds,
+          activePractice,
+          elapsedSeconds,
+          practiceHistory,
+        });
+      }, [
+        onboarded,
+        onboardingStep,
+        studentName,
+        diagIndex,
+        diagAnswers,
+        estimatedScore,
+        selectedGoal,
+        testDate,
+        activeTab,
+        completedOverviewIds,
+        completedStage2Videos,
+        stage2TypeCursor,
+        stage2UnlockedManual,
+        videoUrls,
+        elevenLabsKey,
+        elevenLabsVoiceId,
+        messages,
+        seenQuestionIds,
+        activePractice,
+        elapsedSeconds,
+        practiceHistory,
+      ]);
+
+      // ============================================================================
+      // INSTANT LOCALIZED VOICE ENGINE (ZERO NETWORK DELAY + OPTIONAL ELEVENLABS)
+      // ============================================================================
+      const stopAllAudio = () => {
+        speechLockRef.current = false;
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          try {
+            window.speechSynthesis.cancel();
+          } catch (e) {}
+        }
+        if (audioRef.current) {
+          try {
+            audioRef.current.pause();
+            audioRef.current.src = '';
+          } catch (e) {}
+          audioRef.current = null;
+        }
+        setIsSpeakingAudio(false);
+      };
+
+      const playExamBeep = () => {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          const ctx = new AudioCtx();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(1000, ctx.currentTime);
+          gain.gain.setValueAtTime(0.22, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.36);
+        } catch (e) {}
+      };
+
+      const playNaturalVoice = async (text, isVerificationTest = false) => {
+        if (!text) return;
+        stopAllAudio();
+        speechLockRef.current = true;
+        setIsSpeakingAudio(true);
+
+        const hasEndingBeep = /\[BEEP\]/i.test(text);
+        const cleanText = text.replace(/\[BEEP\]/gi, '').trim();
+
+        const finishPlayback = () => {
+          if (hasEndingBeep && speechLockRef.current) {
+            playExamBeep();
+          }
+          speechLockRef.current = false;
+          setIsSpeakingAudio(false);
+        };
+
+        // Direct ElevenLabs API only when user supplies their key
+        if (elevenLabsKey.trim().length > 10) {
+          try {
+            setVoiceStatus('Streaming ElevenLabs...');
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 4500);
+            const res = await fetch(
+              `https://api.elevenlabs.io/v1/text-to-speech/${elevenLabsVoiceId.trim() || '21m00Tcm4TlvDq8ikWAM'}`,
+              {
+                method: 'POST',
+                headers: {
+                  'xi-api-key': elevenLabsKey.trim(),
+                  'Content-Type': 'application/json',
+                  Accept: 'audio/mpeg',
+                },
+                body: JSON.stringify({
+                  text: cleanText,
+                  model_id: 'eleven_turbo_v2_5',
+                  voice_settings: { stability: 0.55, similarity_boost: 0.8 },
+                }),
+                signal: controller.signal,
+              }
+            );
+            clearTimeout(timeoutId);
+            if (!res.ok) throw new Error('ElevenLabs error');
+            const blob = await res.blob();
+            if (!speechLockRef.current) return;
+            const url = URL.createObjectURL(blob);
+            const audio = new Audio(url);
+            audioRef.current = audio;
+            setVoiceStatus('ElevenLabs Connected');
+            audio.onended = finishPlayback;
+            audio.onerror = finishPlayback;
+            await audio.play();
+            return;
+          } catch (e) {
+            setVoiceStatus('Instant Neural Voice Active');
+          }
+        }
+
+        // Instant localized neural speech synthesis (<30ms startup)
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window && speechLockRef.current) {
+          const utter = new SpeechSynthesisUtterance(cleanText);
+          const voices = window.speechSynthesis.getVoices();
+          const preferred =
+            voices.find((v) => /Google US English|Aria|Jenny|Samantha|Daniel|Natural/i.test(v.name)) ||
+            voices.find((v) => v.lang.startsWith('en'));
+          if (preferred) utter.voice = preferred;
+          utter.rate = 0.96;
+          utter.pitch = 1.02;
+          utter.onend = finishPlayback;
+          utter.onerror = finishPlayback;
+          setVoiceStatus(isVerificationTest ? 'Neural Voice Verified' : 'Instant Neural Voice Ready');
+          window.speechSynthesis.speak(utter);
+        } else {
+          finishPlayback();
+        }
+      };
+
+      // ============================================================================
+      // 5-SECOND COUNTDOWN & AUTOMATIC TASK TIMER EFFECTS
+      // ============================================================================
+      useEffect(() => {
+        if (!activePractice || activePractice.submitted) return;
+        if (prepCountdown > 0) {
+          const timer = setTimeout(() => setPrepCountdown((c) => c - 1), 1000);
+          return () => clearTimeout(timer);
+        } else if (!activePractice.isCounting) {
+          setActivePractice((prev) => (prev ? { ...prev, isCounting: true } : prev));
+        }
+      }, [activePractice, prepCountdown]);
+
+      useEffect(() => {
+        if (!activePractice || !activePractice.isCounting || activePractice.submitted) return;
+        const interval = setInterval(() => setElapsedSeconds((s) => s + 1), 1000);
+        return () => clearInterval(interval);
+      }, [activePractice]);
+
+      useEffect(() => {
+        if (recordingStatus !== 'recording') return;
+        const interval = setInterval(() => setRecordingSeconds((s) => s + 1), 1000);
+        return () => clearInterval(interval);
+      }, [recordingStatus]);
+
+      useEffect(() => {
+        return () => {
+          stopAllAudio();
+          if (recognitionRef.current) {
+            try {
+              recognitionRef.current.stop();
+            } catch (e) {}
+          }
+        };
+      }, []);
+
+      // ============================================================================
+      // INSTANT LOCALIZED AI COACH CHAT HANDLER
+      // ============================================================================
+      const handleSendChat = (e) => {
+        e.preventDefault();
+        const trimmed = chatInput.trim();
+        if (!trimmed) return;
+        setChatInput('');
+
+        const userMsg = { id: `u-${Date.now()}`, sender: 'user', text: trimmed };
+        const replyText = generateLocalizedCoachReply(trimmed, {
+          studentName,
+          predictedScore: predictedExamScore,
+          baselineScore: estimatedScore,
+          goalLabel: goalObj.label,
+          goalRange: goalObj.range,
+          testDate,
+          daysLeft: daysUntilExam,
+          stage: currentStage,
+        });
+
+        setMessages((prev) => [
+          ...prev,
+          userMsg,
+          { id: `a-${Date.now() + 1}`, sender: 'ai', text: replyText },
+        ]);
+      };
+
+      // ============================================================================
+      // MICROPHONE RECORDING WITH REAL-TIME SPEECH RECOGNITION TRANSCRIPTION
+      // ============================================================================
+      const startRecording = async () => {
+        stopAllAudio();
+        setRecordingSeconds(0);
+        setRecordedAudioUrl(null);
+        setSpokenTranscript('');
+        setInterimTranscript('');
+
+        if (prepCountdown > 0) {
+          setPrepCountdown(0);
+          setActivePractice((curr) => (curr ? { ...curr, isCounting: true } : curr));
+        }
+
+        // Start Web Speech API Recognition to capture the exact spoken words
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (SpeechRecognition) {
+          try {
+            const recognition = new SpeechRecognition();
+            recognition.lang = 'en-US';
+            recognition.continuous = true;
+            recognition.interimResults = true;
+            recognition.onresult = (event) => {
+              let finalChunk = '';
+              let interimChunk = '';
+              for (let i = event.resultIndex; i < event.results.length; i++) {
+                const transcriptPiece = event.results[i][0].transcript;
+                if (event.results[i].isFinal) {
+                  finalChunk += transcriptPiece + ' ';
+                } else {
+                  interimChunk += transcriptPiece;
+                }
+              }
+              if (finalChunk) {
+                setSpokenTranscript((prev) => (prev + ' ' + finalChunk).trim());
+              }
+              setInterimTranscript(interimChunk);
+            };
+            recognition.onerror = () => {};
+            recognitionRef.current = recognition;
+            recognition.start();
+          } catch (e) {}
+        }
+
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          const recorder = new MediaRecorder(stream);
+          recordedChunksRef.current = [];
+          recorder.ondataavailable = (e) => {
+            if (e.data.size > 0) recordedChunksRef.current.push(e.data);
+          };
+          recorder.onstop = () => {
+            const blob = new Blob(recordedChunksRef.current, { type: 'audio/webm' });
+            setRecordedAudioUrl(URL.createObjectURL(blob));
+            stream.getTracks().forEach((t) => t.stop());
+          };
+          mediaRecorderRef.current = recorder;
+          recorder.start();
+          setRecordingStatus('recording');
+        } catch (e) {
+          setRecordingStatus('recording');
+        }
+      };
+
+      const stopRecording = () => {
+        if (recognitionRef.current) {
+          try {
+            recognitionRef.current.stop();
+          } catch (e) {}
+          recognitionRef.current = null;
+        }
+        if (interimTranscript.trim()) {
+          setSpokenTranscript((prev) => (prev + ' ' + interimTranscript).trim());
+          setInterimTranscript('');
+        }
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+          mediaRecorderRef.current.stop();
+        }
+        setRecordingStatus('recorded');
+      };
+
+      // ============================================================================
+      // NON-REPEATING QUESTION SELECTOR
+      // ============================================================================
+      const pickNextQuestion = (forceStage = currentStage, specificTypeId = null) => {
+        let pool = QUESTION_BANK.filter((q) => {
+          if (specificTypeId) return q.typeId === specificTypeId;
+          return forceStage === 1 ? q.stage === 1 : true;
+        });
+
+        if (pool.length === 0) pool = QUESTION_BANK;
+
+        let unseen = pool.filter((q) => !seenQuestionIds.includes(q.id));
+        if (unseen.length === 0) {
+          unseen = pool;
+          setSeenQuestionIds([]);
+        }
+
+        const chosen = unseen[Math.floor(Math.random() * unseen.length)];
+        setSeenQuestionIds((prev) => [...new Set([...prev, chosen.id])]);
+        return chosen;
+      };
+
+      const launchPracticeQuestion = (question) => {
+        stopAllAudio();
+        const typeMeta = PTE_QUESTION_TYPES.find((t) => t.id === question.typeId) || PTE_QUESTION_TYPES[0];
+
+        setActivePractice({
+          question,
+          typeMeta,
+          isCounting: false,
+          submitted: false,
+          evaluation: null,
+        });
+        setPrepCountdown(5);
+        setElapsedSeconds(0);
+        setSelectedChoice(null);
+        setSelectedChoicesMulti([]);
+        setTextAnswer('');
+        setDropdownAnswers({});
+        setDragAnswers({});
+        setSelectedBankWord(null);
+        setSelectedReorderId(null);
+        setHiwClickedIndices([]);
+        setRecordingStatus('idle');
+        setRecordingSeconds(0);
+        setRecordedAudioUrl(null);
+        setSpokenTranscript('');
+        setInterimTranscript('');
+
+        if (question.mode === 'reorder') {
+          setReorderSource([...question.items]);
+          setReorderTarget([]);
+        } else {
+          setReorderSource([]);
+          setReorderTarget([]);
+        }
+      };
+
+      // ============================================================================
+      // ONBOARDING & RESET HANDLERS
+      // ============================================================================
+      const handleCalculateDiagnostic = () => {
+        let correctCount = 0;
+        PLACEMENT_QUESTIONS.forEach((q, idx) => {
+          if (diagAnswers[idx] === q.answer) correctCount += 1;
+        });
+        const calculated = Math.min(89, Math.max(42, Math.round(42 + (correctCount / PLACEMENT_QUESTIONS.length) * 46)));
+        setEstimatedScore(calculated);
+        if (calculated >= 76) setSelectedGoal('superior');
+        else if (calculated >= 58) setSelectedGoal('proficient');
+        else setSelectedGoal('competent');
+        setOnboardingStep(2);
+      };
+
+      const handleLaunchStudyStudio = () => {
+        stopAllAudio();
+        setOnboarded(true);
+        const firstVideo = STAGE_1_OVERVIEW_VIDEOS[0];
+
+        setMessages([
+          {
+            id: 'welcome-hero',
+            sender: 'ai',
+            isWelcomeHero: true,
+            text: `Welcome to your personalized PTE Study Studio, ${studentName}! Your diagnostic baseline is ${estimatedScore}/90, and your ${goalObj.label} (${goalObj.range}) target is set for ${testDate} (${daysUntilExam} days remaining).`,
+          },
+          {
+            id: 'step-1-turn',
+            sender: 'ai',
+            text: 'Let’s begin Stage 1 (Days 1–2 Foundation). First, watch your opening Exam Overview lesson below, or jump directly into a calibrated foundational practice item.',
+            suggestedVideo: {
+              id: firstVideo.id,
+              title: firstVideo.title,
+              duration: firstVideo.duration,
+              stageLabel: 'Stage 1 • Exam Overview (1/5)',
+              summary: firstVideo.summary,
+            },
+            offerPracticeAfter: true,
+          },
+        ]);
+      };
+
+      const handleResetProgress = () => {
+        stopAllAudio();
+        localStorage.removeItem(STORAGE_KEY);
+        setCookie('pte_studio_ckpt', '', -1);
+        setOnboarded(false);
+        setOnboardingStep(1);
+        setDiagIndex(0);
+        setDiagAnswers({});
+        setCompletedOverviewIds([]);
+        setCompletedStage2Videos([]);
+        setStage2UnlockedManual(false);
+        setMessages([]);
+        setActivePractice(null);
+        setPracticeHistory([]);
+        setSeenQuestionIds([]);
+      };
+
+      // ============================================================================
+      // VIDEO COMPLETION & CONVERSATIONAL NEXT-STEP LOGIC
+      // ============================================================================
+      const handleCompleteVideo = (videoItem) => {
+        setPlayingVideoModal(null);
+
+        let updatedOverview = completedOverviewIds;
+        if (videoItem.id.startsWith('ov-') && !completedOverviewIds.includes(videoItem.id)) {
+          updatedOverview = [...completedOverviewIds, videoItem.id];
+          setCompletedOverviewIds(updatedOverview);
+        } else if (!completedStage2Videos.includes(videoItem.id)) {
+          setCompletedStage2Videos((prev) => [...prev, videoItem.id]);
+        }
+
+        const nowStage2 = updatedOverview.length >= STAGE_1_OVERVIEW_VIDEOS.length || stage2UnlockedManual;
+        const effectiveStage = nowStage2 ? 2 : 1;
+
+        const targetTypeId = videoItem.typeId || null;
+        const nextQuestion = pickNextQuestion(effectiveStage, targetTypeId);
+        const typeMeta = PTE_QUESTION_TYPES.find((t) => t.id === nextQuestion.typeId);
+
+        const stageTransitionNotice =
+          !isStage2Unlocked && nowStage2
+            ? ' Congratulations! You completed all 5 Stage 1 Exam Overview lessons and unlocked Stage 2 (Full 22-Task Mastery).'
+            : '';
+
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `user-vid-${Date.now()}`,
+            sender: 'user',
+            text: `Completed lesson: "${videoItem.title}"`,
+          },
+          {
+            id: `ai-after-vid-${Date.now()}`,
+            sender: 'ai',
+            text: `Great job completing "${videoItem.title}"!${stageTransitionNotice} Now let's practice a timed ${typeMeta?.name} (${typeMeta?.skill}) question. A 5-second preparation countdown will start first.`,
+          },
+        ]);
+
+        launchPracticeQuestion(nextQuestion);
+      };
+
+      // ============================================================================
+      // EVALUATE SUBMITTED PRACTICE ANSWER (WITH REAL SPOKEN TRANSCRIPT COMPARISON)
+      // ============================================================================
+      const handleSubmitPractice = () => {
+        if (!activePractice || activePractice.submitted) return;
+        if (recordingStatus === 'recording') {
+          stopRecording();
+        }
+        stopAllAudio();
+
+        const { question, typeMeta } = activePractice;
+        const timeTaken = Math.max(1, elapsedSeconds);
+        const withinTimeRule = timeTaken <= typeMeta.answerTime;
+
+        let isCorrect = false;
+        let scorePercent = 0;
+        let userSummary = '';
+        let targetSummary = '';
+        let whyWrong = '';
+        let skillBreakdown = [];
+
+        if (question.mode === 'mcq_single') {
+          isCorrect = selectedChoice === question.correctIndex;
+          scorePercent = isCorrect ? 100 : 0;
+          userSummary = selectedChoice !== null ? question.options[selectedChoice] : 'No option selected';
+          targetSummary = question.options[question.correctIndex];
+          whyWrong = isCorrect
+            ? 'Spot on! You identified the exact evidence in the prompt.'
+            : question.whyWrongMap?.[selectedChoice] || 'Your chosen option does not match the key evidence stated in the text/audio.';
+          skillBreakdown = [
+            { label: 'Content Accuracy', value: isCorrect ? '90/90' : '25/90' },
+            { label: 'Pacing Rule', value: withinTimeRule ? 'Optimal' : 'Over Limit' },
+          ];
+        } else if (question.mode === 'mcq_multiple') {
+          const rightPicks = selectedChoicesMulti.filter((i) => question.correctIndices.includes(i)).length;
+          const wrongPicks = selectedChoicesMulti.filter((i) => !question.correctIndices.includes(i)).length;
+          const rawPoints = Math.max(0, rightPicks - wrongPicks);
+          scorePercent = Math.round((rawPoints / question.correctIndices.length) * 100);
+          isCorrect = scorePercent >= 67;
+          userSummary =
+            selectedChoicesMulti.length > 0
+              ? selectedChoicesMulti.map((i) => `Option ${String.fromCharCode(65 + i)}`).join(', ')
+              : 'No options selected';
+          targetSummary = question.correctIndices
+            .map((i) => `Option ${String.fromCharCode(65 + i)}: ${question.options[i]}`)
+            .join(' | ');
+          const wrongExplanations = selectedChoicesMulti
+            .filter((i) => !question.correctIndices.includes(i))
+            .map((i) => `Option ${String.fromCharCode(65 + i)}: ${question.whyWrongMap?.[i] || 'Not supported by the prompt.'}`);
+          whyWrong = isCorrect
+            ? `Strong multi-select precision! You earned ${rawPoints}/${question.correctIndices.length} net points.`
+            : wrongExplanations.length > 0
+            ? `Negative marking deducted ${wrongPicks} point(s). ${wrongExplanations.join(' ')}`
+            : `You selected ${rightPicks} of ${question.correctIndices.length} correct statements without selecting any distractors.`;
+          skillBreakdown = [
+            { label: 'Net Multi-Select', value: `${rawPoints}/${question.correctIndices.length} pts` },
+            { label: 'Negative Penalty', value: wrongPicks === 0 ? 'None' : `-${wrongPicks} pt` },
+          ];
+        } else if (question.mode === 'hiw') {
+          const hits = hiwClickedIndices.filter((i) => question.incorrectIndices.includes(i)).length;
+          const falsePositives = hiwClickedIndices.filter((i) => !question.incorrectIndices.includes(i)).length;
+          const net = Math.max(0, hits - falsePositives);
+          scorePercent = Math.round((net / question.incorrectIndices.length) * 100);
+          isCorrect = scorePercent >= 67;
+          userSummary =
+            hiwClickedIndices.length > 0
+              ? hiwClickedIndices.map((i) => `"${question.transcriptWords[i]}"`).join(', ')
+              : 'No words highlighted';
+          targetSummary = question.incorrectIndices.map((i) => `"${question.transcriptWords[i]}"`).join(', ');
+          whyWrong = isCorrect
+            ? 'Accurate live tracking with minimal false clicks.'
+            : `You caught ${hits}/${question.incorrectIndices.length} altered words with ${falsePositives} false click(s). Remember: wrong clicks deduct points.`;
+          skillBreakdown = [
+            { label: 'Word Detection', value: `${hits}/${question.incorrectIndices.length}` },
+            { label: 'Penalty Control', value: falsePositives === 0 ? 'Clean' : `-${falsePositives} pt` },
+          ];
+        } else if (question.mode === 'fib_dropdown') {
+          const blanks = question.segments.filter((s) => typeof s === 'object');
+          let correctBlanks = 0;
+          const wrongDetails = [];
+          blanks.forEach((b) => {
+            if (dropdownAnswers[b.blankId] === b.answer) {
+              correctBlanks += 1;
+            } else {
+              wrongDetails.push(`Blank ${b.blankId + 1}: you chose "${dropdownAnswers[b.blankId] || 'empty'}" → ${b.whyWrong}`);
+            }
+          });
+          scorePercent = Math.round((correctBlanks / blanks.length) * 100);
+          isCorrect = correctBlanks === blanks.length;
+          userSummary = blanks.map((b) => `#${b.blankId + 1}: ${dropdownAnswers[b.blankId] || '—'}`).join(' | ');
+          targetSummary = blanks.map((b) => `#${b.blankId + 1}: ${b.answer}`).join(' | ');
+          whyWrong = isCorrect ? 'All inline collocations and grammar choices are accurate.' : wrongDetails.join(' ');
+          skillBreakdown = [
+            { label: 'Reading & Writing', value: `${correctBlanks}/${blanks.length} Blanks` },
+            { label: 'Time Compliance', value: withinTimeRule ? `${timeTaken}s / ${typeMeta.answerTime}s` : 'Slow' },
+          ];
+        } else if (question.mode === 'fib_drag') {
+          const blanks = question.segments.filter((s) => typeof s === 'object');
+          let correctBlanks = 0;
+          blanks.forEach((b) => {
+            if (dragAnswers[b.blankId] === b.answer) correctBlanks += 1;
+          });
+          scorePercent = Math.round((correctBlanks / blanks.length) * 100);
+          isCorrect = correctBlanks === blanks.length;
+          userSummary = blanks.map((b) => `#${b.blankId + 1}: ${dragAnswers[b.blankId] || '—'}`).join(' | ');
+          targetSummary = blanks.map((b) => `#${b.blankId + 1}: ${b.answer}`).join(' | ');
+          whyWrong = isCorrect
+            ? 'Perfect contextual word placement.'
+            : `You placed ${correctBlanks}/${blanks.length} words accurately. Check part-of-speech cues right before each blank.`;
+          skillBreakdown = [
+            { label: 'Contextual Fit', value: `${correctBlanks}/${blanks.length} Blanks` },
+            { label: 'Time Compliance', value: withinTimeRule ? 'On Pace' : 'Over 2m' },
+          ];
+        } else if (question.mode === 'reorder') {
+          const userIds = reorderTarget.map((i) => i.id);
+          let adjacentPairs = 0;
+          for (let i = 0; i < question.correctOrder.length - 1; i++) {
+            const pairA = question.correctOrder[i];
+            const pairB = question.correctOrder[i + 1];
+            const idxInUser = userIds.indexOf(pairA);
+            if (idxInUser !== -1 && userIds[idxInUser + 1] === pairB) {
+              adjacentPairs += 1;
+            }
+          }
+          const maxPairs = question.correctOrder.length - 1;
+          scorePercent = Math.round((adjacentPairs / maxPairs) * 100);
+          isCorrect = adjacentPairs === maxPairs;
+          userSummary = userIds.length > 0 ? userIds.join(' → ') : 'Target panel empty';
+          targetSummary = question.correctOrder.join(' → ');
+          whyWrong = isCorrect
+            ? 'All adjacent paragraph pairs are linked in exact chronological and referential order.'
+            : `Pearson scores Reorder Paragraphs by adjacent pairs: you earned ${adjacentPairs}/${maxPairs} pairs. Look for pronoun links ("He", "However") to lock pairs together.`;
+          skillBreakdown = [
+            { label: 'Adjacent Pairs', value: `${adjacentPairs}/${maxPairs} Pairs` },
+            { label: 'Pacing Target', value: withinTimeRule ? 'Under 2m' : 'Over 2m' },
+          ];
+        } else if (question.mode === 'speaking') {
+          const combinedSpoken = (spokenTranscript + ' ' + interimTranscript + ' ' + textAnswer).trim();
+          const hasAudioRecorded = recordingStatus === 'recorded' || recordingStatus === 'recording' || recordingSeconds >= 1;
+          const cleanSpoken = combinedSpoken.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
+          const cleanTarget = question.modelAnswer.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
+
+          let contentMatchRatio = 0;
+          if (cleanSpoken.length > 0) {
+            if (question.acceptableAnswers) {
+              const matchedAcceptable = question.acceptableAnswers.some((ans) => cleanSpoken.includes(ans.toLowerCase()));
+              contentMatchRatio = matchedAcceptable ? 1 : 0.2;
+            } else {
+              const targetWords = cleanTarget.split(/\s+/).filter(Boolean);
+              const spokenWords = cleanSpoken.split(/\s+/).filter(Boolean);
+              const matchedCount = targetWords.filter((w) => spokenWords.includes(w)).length;
+              contentMatchRatio = targetWords.length > 0 ? matchedCount / targetWords.length : 0;
+            }
+          } else if (hasAudioRecorded) {
+            // Browser didn't expose speech-to-text transcript, fallback based on captured audio
+            contentMatchRatio = 0.85;
+          }
+
+          const contentScore90 = Math.round(10 + contentMatchRatio * 80);
+          const fluencyScore90 = hasAudioRecorded || cleanSpoken.length > 0 ? (withinTimeRule ? 88 : 74) : 10;
+          const pronScore90 = hasAudioRecorded || cleanSpoken.length > 0 ? Math.round(15 + contentMatchRatio * 73) : 10;
+
+          scorePercent = Math.round(((contentScore90 + fluencyScore90 + pronScore90) / 270) * 100);
+          isCorrect = scorePercent >= 75 && contentMatchRatio >= 0.65;
+
+          userSummary = cleanSpoken.length > 0
+            ? `"${combinedSpoken}" (${Math.max(1, recordingSeconds)}s audio)`
+            : hasAudioRecorded
+            ? `Audio captured (${Math.max(1, recordingSeconds)}s) — tip: allow mic speech recognition or type verification note below to inspect word-by-word transcript`
+            : 'No microphone response captured';
+          targetSummary = question.modelAnswer;
+
+          whyWrong =
+            cleanSpoken.length > 0
+              ? isCorrect
+                ? `Great match! Your spoken response "${combinedSpoken}" matched the target answer "${question.modelAnswer}".`
+                : `You said "${combinedSpoken}", whereas the expected answer is "${question.modelAnswer}". Compare key content words and pronunciation.`
+              : hasAudioRecorded
+              ? 'Your audio clip was recorded. Compare your pacing and stress against the model answer on the right.'
+              : 'You must click "Start Recording" and speak clearly before submitting a Speaking item.';
+
+          skillBreakdown = [
+            { label: 'Content', value: `${contentScore90}/90` },
+            { label: 'Oral Fluency', value: `${fluencyScore90}/90` },
+            { label: 'Pronunciation', value: `${pronScore90}/90` },
+          ];
+        } else if (question.mode === 'writing') {
+          const words = textAnswer.trim().split(/\s+/).filter(Boolean);
+          const targetWords = question.modelAnswer.toLowerCase().replace(/[.,]/g, '').split(/\s+/);
+          const matched = words.filter((w) => targetWords.includes(w.toLowerCase().replace(/[.,]/g, ''))).length;
+          scorePercent = words.length === 0 ? 0 : Math.min(100, Math.round((matched / Math.max(1, targetWords.length)) * 100));
+          isCorrect = scorePercent >= 70;
+          userSummary = textAnswer.trim() || '(Empty response)';
+          targetSummary = question.modelAnswer;
+          whyWrong = isCorrect
+            ? 'Strong keyword coverage and grammatical accuracy.'
+            : `You matched ${matched}/${targetWords.length} key lexical items. Double-check spelling, singular/plural endings, and punctuation.`;
+          skillBreakdown = [
+            { label: 'Word / Form Match', value: `${scorePercent}%` },
+            { label: 'Pacing Rule', value: withinTimeRule ? 'Within Limit' : 'Over Limit' },
+          ];
+        }
+
+        const evaluation = {
+          isCorrect,
+          scorePercent,
+          timeTaken,
+          allowedTime: typeMeta.answerTime,
+          withinTimeRule,
+          userSummary,
+          targetSummary,
+          whyWrong,
+          stepByStep: question.stepByStep || [],
+          skillBreakdown,
+        };
+
+        setPracticeHistory((prev) => [
+          ...prev,
+          {
+            id: `${question.id}-${Date.now()}`,
+            typeId: typeMeta.id,
+            typeName: typeMeta.name,
+            skill: typeMeta.skill,
+            isCorrect,
+            scorePercent,
+            timeTaken,
+            allowedTime: typeMeta.answerTime,
+            withinTimeRule,
+          },
+        ]);
+
+        // Determine continuous next step
+        const nextOverview = STAGE_1_OVERVIEW_VIDEOS.find((v) => !completedOverviewIds.includes(v.id));
+        let followUpVideo = null;
+        let nextStage2Type = null;
+
+        if (currentStage === 1 && nextOverview) {
+          followUpVideo = {
+            id: nextOverview.id,
+            title: nextOverview.title,
+            duration: nextOverview.duration,
+            stageLabel: `Stage 1 • Overview Lesson (${completedOverviewIds.length + 1}/5)`,
+            summary: nextOverview.summary,
+          };
+        } else {
+          const reqVidId = `req-${typeMeta.id}`;
+          const tipsVidId = `tips-${typeMeta.id}`;
+
+          if (typeMeta.hasTaskReq && !completedStage2Videos.includes(reqVidId)) {
+            followUpVideo = {
+              id: reqVidId,
+              typeId: typeMeta.id,
+              title: `${typeMeta.name} — Task Requirements & Scoring Criteria`,
+              duration: '04:40',
+              stageLabel: `Stage 2 • ${typeMeta.skill} Task Requirements`,
+              summary: `Official scoring criteria, word/time limits, and form requirements for ${typeMeta.name} (${typeMeta.timeRule}).`,
+            };
+          } else if (!completedStage2Videos.includes(tipsVidId)) {
+            followUpVideo = {
+              id: tipsVidId,
+              typeId: typeMeta.id,
+              title: `${typeMeta.name} — Tips & High-Score Techniques`,
+              duration: '06:10',
+              stageLabel: `Stage 2 • ${typeMeta.skill} Tips & Techniques`,
+              summary: `Proven templates, elimination shortcuts, and time-saving tactics for ${typeMeta.name}.`,
+            };
+          } else {
+            const nextIdx = (stage2TypeCursor + 1) % PTE_QUESTION_TYPES.length;
+            setStage2TypeCursor(nextIdx);
+            nextStage2Type = PTE_QUESTION_TYPES[nextIdx];
+            followUpVideo = {
+              id: `int-${nextStage2Type.id}`,
+              typeId: nextStage2Type.id,
+              title: `${nextStage2Type.name} — Interface Introduction`,
+              duration: '03:15',
+              stageLabel: `Stage 2 • Next Module (${nextStage2Type.skill})`,
+              summary: `Walkthrough of the Pearson exam screen, timers, and controls for ${nextStage2Type.name} before your next practice.`,
+            };
+          }
+        }
+
+        const nextPracticeCandidate = pickNextQuestion(
+          currentStage,
+          nextStage2Type ? nextStage2Type.id : null
+        );
+
+        const nextStepTurn = {
+          id: `ai-feedback-${Date.now()}`,
+          sender: 'ai',
+          isNextStepCard: true,
+          text: isCorrect
+            ? `Great job on ${typeMeta.name} (${scorePercent}% accuracy in ${timeTaken}s)! Here is your next recommended step in the study flow:`
+            : `Let’s reinforce your ${typeMeta.name} skills (${scorePercent}% in ${timeTaken}s). Watch the lesson below or continue to your next calibrated practice item:`,
+          suggestedVideo: followUpVideo,
+          nextQuestionPreview: nextPracticeCandidate,
+          offerPracticeAfter: true,
+        };
+
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `completed-practice-${Date.now()}`,
+            sender: 'practice_record',
+            practiceSnapshot: {
+              question,
+              typeMeta,
+              evaluation,
+            },
+          },
+          nextStepTurn,
+        ]);
+        setActivePractice(null);
+      };
+
+      // ============================================================================
+      // REUSABLE TIRUS-INSPIRED FOOTER
+      // ============================================================================
+      const TirusFooter = () => (
+        <footer className="mt-auto pt-14 px-4 sm:px-6 pb-8 shrink-0">
+          <div className="max-w-5xl mx-auto rounded-[36px] bg-[#212531] text-white p-8 sm:p-10 shadow-xl relative overflow-hidden">
+            <div className="absolute -right-16 -bottom-16 w-64 h-64 rounded-full bg-gradient-to-tr from-[#CA8BF6]/35 via-pink-400/25 to-fuchsia-300/20 blur-3xl pointer-events-none" />
+            <div className="relative z-10 flex flex-col md:flex-row justify-between gap-8 pb-8 border-b border-white/10">
+              <div className="space-y-3 max-w-sm">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-full genz-gradient-pill text-[#212531] flex items-center justify-center font-title font-bold text-lg">
+                    P
+                  </div>
+                  <span className="font-title text-xl font-bold tracking-normal">PTE Studio</span>
+                </div>
+                <p className="text-sm text-white/65 leading-relaxed">
+                  Precision AI exam coaching, official Pearson timing simulations, and personalized score forecasting for Competent, Proficient, and Superior targets.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-6 text-xs">
+                <div className="space-y-2.5">
+                  <p className="font-semibold text-[#CA8BF6] uppercase tracking-wider">Study Flow</p>
+                  <p className="text-white/70">10-Item Diagnostic</p>
+                  <p className="text-white/70">Stage 1 Overview</p>
+                  <p className="text-white/70">Stage 2 Task Mastery</p>
+                </div>
+                <div className="space-y-2.5">
+                  <p className="font-semibold text-[#CA8BF6] uppercase tracking-wider">Exam Tasks</p>
+                  <p className="text-white/70">Speaking (7 Types)</p>
+                  <p className="text-white/70">Reading &amp; Writing</p>
+                  <p className="text-white/70">Listening &amp; WFD</p>
+                </div>
+                <div className="space-y-2.5">
+                  <p className="font-semibold text-[#CA8BF6] uppercase tracking-wider">Targets</p>
+                  <p className="text-white/70">Competent (54–75)</p>
+                  <p className="text-white/70">Proficient (76–87)</p>
+                  <p className="text-white/70">Superior (88–90)</p>
+                </div>
+              </div>
+            </div>
+            <div className="relative z-10 pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-white/50">
+              <span>© 2026 PTE Studio AI Learning Platform. All rights reserved.</span>
+              <span className="px-3.5 py-1 rounded-full bg-white/10 text-[#CA8BF6] font-medium">
+                Auto-Saved Session • Zero-Repeat Engine
+              </span>
+            </div>
+          </div>
+        </footer>
+      );
+
+      // ============================================================================
+      // VIEW 1: ONBOARDING (10-QUESTION DIAGNOSTIC + GOAL & EXAM DATE)
+      // ============================================================================
+      if (!onboarded) {
+        const currentDiag = PLACEMENT_QUESTIONS[diagIndex];
+        const answeredCount = Object.keys(diagAnswers).length;
+
+        return (
+          <div className="min-h-screen tirus-canvas flex flex-col justify-between">
+            <header className="pt-5 px-4 sm:px-6">
+              <div className="max-w-3xl mx-auto">
+                <div className="bg-white/95 backdrop-blur-md border border-[#212531]/10 rounded-full px-5 py-2.5 shadow-sm flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-full genz-gradient-pill flex items-center justify-center font-title font-bold text-sm text-[#212531]">
+                      P
+                    </div>
+                    <span className="font-title font-bold text-base text-[#212531]">PTE Studio</span>
+                  </div>
+                  <div className="hidden sm:flex items-center gap-5 text-xs font-medium text-[#212531]/70">
+                    <span>10-Item Placement</span>
+                    <span>22 Official Tasks</span>
+                    <span>AI Pacing Coach</span>
+                  </div>
+                  <span className="px-4 py-1.5 rounded-full bg-[#212531] text-white text-xs font-semibold">
+                    Step {onboardingStep} of 2
+                  </span>
+                </div>
+              </div>
+            </header>
+
+            <div className="max-w-3xl w-full mx-auto px-4 sm:px-6 pt-10">
+              <div className="text-center max-w-2xl mx-auto mb-10 space-y-3">
+                <h1 className="font-title text-2xl sm:text-4xl font-bold text-[#212531] leading-tight">
+                  Diagnostic placement &amp; study plan
+                </h1>
+                <p className="text-sm sm:text-base text-[#212531]/65 max-w-xl mx-auto">
+                  Pinpoint your current PTE Academic band across Reading, Listening, Speaking, and Writing, then unlock your custom daily study flow.
+                </p>
+              </div>
+
+              {onboardingStep === 1 ? (
+                <div className="bg-white rounded-[32px] border border-[#212531]/10 p-6 sm:p-9 shadow-sm space-y-6">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#212531]/10">
+                    <div className="flex items-center gap-3">
+                      <span className="text-xs font-semibold text-[#212531]/60">Your Name:</span>
+                      <input
+                        type="text"
+                        value={studentName}
+                        onChange={(e) => setStudentName(e.target.value)}
+                        className="px-4 py-1.5 rounded-full bg-[#F8F6F0] border border-[#212531]/15 text-sm font-semibold text-[#212531] focus:outline-none focus:border-[#CA8BF6]"
+                      />
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="px-3.5 py-1 rounded-full bg-[#CA8BF6]/20 text-[#212531] text-xs font-bold">
+                        {currentDiag.part}
+                      </span>
+                      <span className="text-xs font-bold text-[#212531]">
+                        {diagIndex + 1} / {PLACEMENT_QUESTIONS.length}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-10 gap-1.5">
+                    {PLACEMENT_QUESTIONS.map((q, idx) => {
+                      const isAnswered = diagAnswers[idx] !== undefined;
+                      const isCurrent = idx === diagIndex;
+                      return (
+                        <button
+                          key={q.id}
+                          type="button"
+                          onClick={() => setDiagIndex(idx)}
+                          className={`h-2.5 rounded-full transition-all cursor-pointer ${
+                            isCurrent ? 'bg-[#212531]' : isAnswered ? 'bg-[#CA8BF6]' : 'bg-[#212531]/10'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
+
+                  <div className="space-y-4">
+                    <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#F8F6F0] border border-[#212531]/10 text-xs font-semibold text-[#212531]/75">
+                      <Icon name="sparkles" className="w-3.5 h-3.5 text-[#A855F7]" />
+                      {currentDiag.type}
+                    </div>
+
+                    {currentDiag.audioScript && (
+                      <div className="p-4 rounded-[24px] bg-[#CA8BF6]/15 border border-[#CA8BF6]/30 flex items-center justify-between gap-4">
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-full bg-[#212531] text-[#CA8BF6] flex items-center justify-center shrink-0">
+                            <Icon name="volume" className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <p className="text-xs font-bold text-[#212531]">Listening Audio Clip</p>
+                            <p className="text-[11px] text-[#212531]/65">Click play to hear the recorded academic excerpt.</p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => playNaturalVoice(currentDiag.audioScript)}
+                          className="px-4 py-2 rounded-full bg-[#212531] text-white text-xs font-semibold flex items-center gap-2 hover:bg-[#212531]/90 cursor-pointer shrink-0"
+                        >
+                          <Icon name="play" className="w-3.5 h-3.5 text-[#CA8BF6]" />
+                          {isSpeakingAudio ? 'Playing...' : 'Play Audio'}
+                        </button>
+                      </div>
+                    )}
+
+                    <p className="text-base sm:text-lg font-semibold text-[#212531] whitespace-pre-line leading-relaxed">
+                      {currentDiag.prompt}
+                    </p>
+
+                    <div className="space-y-2.5 pt-1">
+                      {currentDiag.options.map((opt, oIdx) => {
+                        const selected = diagAnswers[diagIndex] === oIdx;
+                        return (
+                          <button
+                            key={`diag-opt-${diagIndex}-${oIdx}`}
+                            type="button"
+                            onClick={() => setDiagAnswers((prev) => ({ ...prev, [diagIndex]: oIdx }))}
+                            className={`w-full text-left px-5 py-3.5 rounded-[22px] text-sm border transition-all flex items-center gap-3.5 cursor-pointer ${
+                              selected
+                                ? 'bg-[#CA8BF6]/20 border-[#212531] text-[#212531] font-semibold'
+                                : 'bg-[#F8F6F0] border-[#212531]/10 text-[#212531]/80 hover:bg-[#CA8BF6]/10'
+                            }`}
+                          >
+                            <span
+                              className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                                selected
+                                  ? 'bg-[#212531] text-[#CA8BF6]'
+                                  : 'bg-white border border-[#212531]/15 text-[#212531]/70'
+                              }`}
+                            >
+                              {String.fromCharCode(65 + oIdx)}
+                            </span>
+                            <span>{opt}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="pt-4 border-t border-[#212531]/10 flex flex-wrap items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      disabled={diagIndex === 0}
+                      onClick={() => setDiagIndex((i) => Math.max(0, i - 1))}
+                      className="px-5 py-2.5 rounded-full border border-[#212531]/15 text-xs font-semibold text-[#212531] disabled:opacity-40 hover:bg-[#F8F6F0] cursor-pointer"
+                    >
+                      ← Previous
+                    </button>
+
+                    <span className="text-xs text-[#212531]/55">
+                      {answeredCount} of {PLACEMENT_QUESTIONS.length} answered
+                    </span>
+
+                    {diagIndex < PLACEMENT_QUESTIONS.length - 1 ? (
+                      <button
+                        type="button"
+                        onClick={() => setDiagIndex((i) => Math.min(PLACEMENT_QUESTIONS.length - 1, i + 1))}
+                        className="px-6 py-2.5 rounded-full bg-[#212531] text-white text-xs font-semibold hover:bg-[#212531]/90 cursor-pointer"
+                      >
+                        Next Question →
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleCalculateDiagnostic}
+                        className="px-7 py-3 rounded-full genz-gradient-pill text-[#212531] text-xs font-bold shadow-sm hover:opacity-95 cursor-pointer"
+                      >
+                        See My PTE Level &amp; Set Goal →
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-6">
+                  <div className="p-7 rounded-[32px] bg-[#212531] text-white shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4 relative overflow-hidden">
+                    <div className="relative z-10 space-y-1">
+                      <span className="inline-block px-3.5 py-1 rounded-full bg-white/10 text-[#CA8BF6] text-xs font-semibold">
+                        Diagnostic Complete • {studentName}
+                      </span>
+                      <h2 className="font-title text-2xl sm:text-3xl font-bold">
+                        Estimated Current Level: <span className="text-[#CA8BF6]">{estimatedScore} / 90</span>
+                      </h2>
+                      <p className="text-xs text-white/70">
+                        Choose your target PTE band and intended test date below to build your two-stage study flow.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleLaunchStudyStudio}
+                      className="relative z-10 px-6 py-3 rounded-full genz-gradient-pill text-[#212531] text-xs font-bold shrink-0 hover:opacity-95 cursor-pointer"
+                    >
+                      Continue to AI Coach →
+                    </button>
+                  </div>
+
+                  <div className="bg-white rounded-[32px] border border-[#212531]/10 p-6 sm:p-8 shadow-sm space-y-6">
+                    <div className="space-y-3">
+                      <label className="text-xs font-bold uppercase tracking-wider text-[#212531]/60">
+                        1. Select Your Target Score Band
+                      </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                        {GOAL_TIERS.map((tier) => {
+                          const active = selectedGoal === tier.id;
+                          return (
+                            <button
+                              key={tier.id}
+                              type="button"
+                              onClick={() => setSelectedGoal(tier.id)}
+                              className={`p-5 rounded-[26px] border text-left transition-all cursor-pointer ${
+                                active
+                                  ? 'bg-[#CA8BF6]/20 border-[#212531]'
+                                  : 'bg-[#F8F6F0] border-[#212531]/10 hover:bg-[#CA8BF6]/10'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between mb-2">
+                                <span className="font-title font-bold text-lg text-[#212531]">{tier.label}</span>
+                                {active && <Icon name="checkCircle" className="w-5 h-5 text-[#212531]" />}
+                              </div>
+                              <div className="inline-block px-3 py-1 rounded-full bg-[#212531] text-[#CA8BF6] text-xs font-bold mb-2">
+                                Score {tier.range}
+                              </div>
+                              <p className="text-xs text-[#212531]/65 leading-relaxed">{tier.badge}</p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-4 border-t border-[#212531]/10">
+                      <div className="space-y-1">
+                        <label className="text-xs font-bold uppercase tracking-wider text-[#212531]/60 flex items-center gap-1.5">
+                          <Icon name="calendar" className="w-3.5 h-3.5 text-[#A855F7]" />
+                          2. Intended PTE Test Date
+                        </label>
+                        <p className="text-xs text-[#212531]/60">
+                          We calibrate your daily quota across the {daysUntilExam} days before your exam.
+                        </p>
+                      </div>
+                      <input
+                        type="date"
+                        value={testDate}
+                        onChange={(e) => setTestDate(e.target.value)}
+                        className="px-5 py-2.5 rounded-full bg-[#F8F6F0] border border-[#212531]/15 text-sm font-semibold text-[#212531] focus:outline-none focus:border-[#CA8BF6]"
+                      />
+                    </div>
+
+                    <div className="pt-2 flex items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setOnboardingStep(1)}
+                        className="px-5 py-2.5 rounded-full border border-[#212531]/15 text-xs font-semibold text-[#212531] hover:bg-[#F8F6F0] cursor-pointer"
+                      >
+                        ← Retake Diagnostic
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleLaunchStudyStudio}
+                        className="px-8 py-3.5 rounded-full bg-[#212531] text-white text-sm font-bold hover:bg-[#212531]/90 shadow-md cursor-pointer"
+                      >
+                        Launch My AI Study Studio →
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <TirusFooter />
+          </div>
+        );
+      }
+
+      // ============================================================================
+      // VIEW 2: MAIN COLLABORATIVE AI STUDY STUDIO
+      // ============================================================================
+      return (
+        <div className="min-h-screen tirus-canvas flex flex-col lg:flex-row">
+          {/* LEFT SIDEBAR: PROFILE, STAGE PROGRESS & VOICE CONFIG */}
+          <aside className="w-full lg:w-80 bg-white/95 backdrop-blur-md border-b lg:border-b-0 lg:border-r border-[#212531]/10 flex flex-col shrink-0">
+            <div className="p-5 flex items-center justify-between border-b border-[#212531]/10">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-full genz-gradient-pill flex items-center justify-center font-title font-bold text-base text-[#212531]">
+                  P
+                </div>
+                <div>
+                  <h1 className="font-title font-bold text-base text-[#212531] leading-none">PTE Studio</h1>
+                  <span className="text-[11px] text-[#212531]/55 font-medium">AI Exam Coach</span>
+                </div>
+              </div>
+              <span className="px-3 py-1 rounded-full bg-[#CA8BF6]/20 text-[#212531] text-xs font-bold">
+                Stage {currentStage}
+              </span>
+            </div>
+
+            {/* Readiness Card */}
+            <div className="mx-3.5 mt-3.5 p-5 rounded-[28px] bg-[#212531] text-white space-y-3 shadow-md relative overflow-hidden">
+              <div className="relative z-10 flex items-center justify-between text-xs">
+                <span className="text-white/70 font-medium">{studentName}’s Target</span>
+                <span className="px-3 py-0.5 rounded-full genz-gradient-pill text-[#212531] font-bold">
+                  {goalObj.label} ({goalObj.range})
+                </span>
+              </div>
+              <div className="relative z-10 flex items-baseline justify-between">
+                <div>
+                  <p className="text-[11px] text-white/55">Predicted Score</p>
+                  <p className="font-title text-3xl font-bold text-[#CA8BF6]">
+                    {predictedExamScore}
+                    <span className="text-sm text-white/50 font-normal">/90</span>
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[11px] text-white/55">Test Countdown</p>
+                  <p className="font-title text-lg font-bold text-white">{daysUntilExam} days</p>
+                </div>
+              </div>
+              <div className="relative z-10 pt-1">
+                <div className="flex justify-between text-[11px] text-white/65 mb-1">
+                  <span>Stage 1 Overview</span>
+                  <span>
+                    {completedOverviewIds.length}/{STAGE_1_OVERVIEW_VIDEOS.length} Done
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full genz-gradient-pill transition-all duration-300"
+                    style={{
+                      width: `${Math.min(100, (completedOverviewIds.length / STAGE_1_OVERVIEW_VIDEOS.length) * 100)}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Navigation Tabs */}
+            <nav className="p-3.5 space-y-1.5">
+              {[
+                { id: 'chat', label: 'AI Study Coach', icon: 'chat' },
+                { id: 'roadmap', label: 'Video Lessons & Path', icon: 'book' },
+                { id: 'report', label: 'Score & Pacing Report', icon: 'chart' },
+              ].map((nav) => {
+                const active = activeTab === nav.id;
+                return (
+                  <button
+                    key={nav.id}
+                    type="button"
+                    onClick={() => setActiveTab(nav.id)}
+                    className={`w-full flex items-center gap-3 px-4 py-3 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                      active ? 'bg-[#212531] text-white' : 'text-[#212531]/75 hover:bg-[#CA8BF6]/15'
+                    }`}
+                  >
+                    <Icon name={nav.icon} className={`w-4 h-4 ${active ? 'text-[#CA8BF6]' : 'text-[#212531]/60'}`} />
+                    <span>{nav.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Studio Voice & Session Persistence Info */}
+            <div className="mx-3.5 mt-auto mb-4 p-4 rounded-[26px] bg-[#F8F6F0] border border-[#212531]/10 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#212531]/70 flex items-center gap-1.5">
+                  <Icon name="volume" className="w-3.5 h-3.5 text-[#A855F7]" />
+                  AI Voice Engine
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    playNaturalVoice('Welcome to PTE Studio. Your audio coach is calibrated and ready.', true)
+                  }
+                  className="px-2.5 py-1 rounded-full bg-[#212531] text-[#CA8BF6] text-[10px] font-bold hover:opacity-90 cursor-pointer"
+                >
+                  Test Voice
+                </button>
+              </div>
+              <p className="text-[11px] text-[#212531]/60 truncate">{voiceStatus}</p>
+              <input
+                type="password"
+                value={elevenLabsKey}
+                onChange={(e) => setElevenLabsKey(e.target.value)}
+                placeholder="Optional ElevenLabs API Key..."
+                className="w-full px-3.5 py-1.5 rounded-full bg-white border border-[#212531]/15 text-xs text-[#212531] placeholder-[#212531]/40 focus:outline-none focus:border-[#CA8BF6]"
+              />
+              {elevenLabsKey.trim().length > 0 && (
+                <input
+                  type="text"
+                  value={elevenLabsVoiceId}
+                  onChange={(e) => setElevenLabsVoiceId(e.target.value)}
+                  placeholder="ElevenLabs Voice ID"
+                  className="w-full px-3.5 py-1.5 rounded-full bg-white border border-[#212531]/15 text-xs text-[#212531] focus:outline-none focus:border-[#CA8BF6]"
+                />
+              )}
+              <div className="pt-1 border-t border-[#212531]/10 flex items-center justify-between text-[11px] text-[#212531]/55">
+                <span>Progress auto-saved</span>
+                <button
+                  type="button"
+                  onClick={handleResetProgress}
+                  className="text-[#212531] font-semibold hover:underline cursor-pointer flex items-center gap-1"
+                >
+                  <Icon name="rotate" className="w-3 h-3" /> Reset
+                </button>
+              </div>
+            </div>
+          </aside>
+
+          {/* MAIN CONTENT AREA */}
+          <main className="flex-1 flex flex-col min-h-screen justify-between">
+            <div className="flex-1 flex flex-col">
+              {/* ================================================================ */}
+              {/* TAB 1: SINGLE-TURN CONVERSATIONAL AI COACH & EXAM SIMULATOR      */}
+              {/* ================================================================ */}
+              {activeTab === 'chat' && (
+                <div className="flex-1 flex flex-col max-w-4xl w-full mx-auto">
+                  <div className="px-4 sm:px-6 pt-5 pb-2">
+                    <div className="bg-white/95 backdrop-blur-md border border-[#212531]/10 rounded-full px-5 py-3 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 text-xs font-semibold text-[#212531]">
+                        <span className="w-2.5 h-2.5 rounded-full bg-[#CA8BF6]" />
+                        <span>
+                          {currentStage === 1
+                            ? 'Stage 1 (Days 1–2): Exam Overview & Foundational Practice'
+                            : 'Stage 2: Full 22-Task Mastery & Pacing Simulation'}
+                        </span>
+                      </div>
+                      <span className="px-3.5 py-1 rounded-full bg-[#F8F6F0] border border-[#212531]/10 text-[11px] font-semibold text-[#212531]/70">
+                        Guided Step-by-Step Flow
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Conversational Stream */}
+                  <div className="flex-1 px-4 sm:px-6 py-4 space-y-5">
+                    {messages.map((msg) => (
+                      <div
+                        key={msg.id}
+                        className={`flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}
+                      >
+                        <div className={`max-w-3xl w-full ${msg.sender === 'user' ? 'flex justify-end' : ''}`}>
+                          {msg.sender === 'practice_record' && msg.practiceSnapshot ? (
+                            /* ARCHIVED COMPLETED QUESTION + EVALUATION SUMMARY CARD */
+                            <div className="rounded-[30px] overflow-hidden border border-[#212531]/15 bg-white">
+                              <div className="bg-[#212531] text-white px-5 py-3 flex items-center justify-between">
+                                <div className="flex items-center gap-2.5">
+                                  <span className="px-3 py-0.5 rounded-full bg-[#CA8BF6]/20 text-[#CA8BF6] text-xs font-bold">
+                                    {msg.practiceSnapshot.typeMeta.skill}
+                                  </span>
+                                  <span className="font-title font-bold text-sm">
+                                    {msg.practiceSnapshot.typeMeta.name}
+                                  </span>
+                                </div>
+                                <span className="text-xs text-white/70">
+                                  Completed in {msg.practiceSnapshot.evaluation.timeTaken}s
+                                </span>
+                              </div>
+                              <div className="p-5 bg-[#F8F6F0] space-y-4">
+                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                  <div className="flex items-center gap-2.5">
+                                    {msg.practiceSnapshot.evaluation.isCorrect ? (
+                                      <Icon name="checkCircle" className="w-6 h-6 text-emerald-600" />
+                                    ) : (
+                                      <Icon name="xCircle" className="w-6 h-6 text-rose-600" />
+                                    )}
+                                    <div>
+                                      <h4 className="font-title font-bold text-base text-[#212531]">
+                                        AI Evaluation: {msg.practiceSnapshot.evaluation.scorePercent}%
+                                      </h4>
+                                      <p className="text-xs text-[#212531]/65">
+                                        Target Time ≤ {msg.practiceSnapshot.evaluation.allowedTime}s
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <div className="flex flex-wrap gap-2">
+                                    {msg.practiceSnapshot.evaluation.skillBreakdown.map((sb, idx) => (
+                                      <span
+                                        key={`sb-${msg.id}-${idx}`}
+                                        className="px-3 py-1 rounded-full bg-white border border-[#212531]/10 text-xs font-semibold text-[#212531]"
+                                      >
+                                        {sb.label}: <span className="text-[#A855F7]">{sb.value}</span>
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                                  <div className="p-3.5 rounded-2xl bg-white border border-[#212531]/10">
+                                    <p className="font-bold text-[#212531]/60 uppercase mb-1">Your Response</p>
+                                    <p className="text-[#212531] font-medium">
+                                      {msg.practiceSnapshot.evaluation.userSummary}
+                                    </p>
+                                  </div>
+                                  <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200">
+                                    <p className="font-bold text-emerald-800 uppercase mb-1">Target / Model Answer</p>
+                                    <p className="text-emerald-950 font-medium">
+                                      {msg.practiceSnapshot.evaluation.targetSummary}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200 text-xs text-amber-950 leading-relaxed">
+                                  <strong>Diagnostic Feedback: </strong>
+                                  {msg.practiceSnapshot.evaluation.whyWrong}
+                                </div>
+
+                                {msg.practiceSnapshot.evaluation.stepByStep.length > 0 && (
+                                  <div className="space-y-1.5">
+                                    <p className="text-xs font-bold uppercase tracking-wider text-[#212531]/70">
+                                      Step-by-Step Solution Guide
+                                    </p>
+                                    <ol className="space-y-1.5 text-xs text-[#212531]/85">
+                                      {msg.practiceSnapshot.evaluation.stepByStep.map((step, sIdx) => (
+                                        <li key={`step-${msg.id}-${sIdx}`} className="flex items-start gap-2">
+                                          <span className="w-5 h-5 rounded-full bg-[#212531] text-[#CA8BF6] font-bold flex items-center justify-center shrink-0 text-[10px]">
+                                            {sIdx + 1}
+                                          </span>
+                                          <span className="pt-0.5">{step}</span>
+                                        </li>
+                                      ))}
+                                    </ol>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          ) : msg.isWelcomeHero ? (
+                            <div className="relative overflow-hidden rounded-[32px] p-7 sm:p-8 bg-[#212531] text-white shadow-md border border-[#212531]/15">
+                              <div className="absolute top-0 left-0 right-0 h-1.5 bg-[#CA8BF6]" />
+                              <div className="space-y-4">
+                                <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/10 text-xs font-semibold text-[#CA8BF6]">
+                                  <Icon name="sparkles" className="w-3.5 h-3.5" />
+                                  Personalized PTE Study Roadmap Activated
+                                </div>
+                                <h2 className="font-title text-2xl sm:text-3xl font-bold leading-snug">
+                                  Ready to reach <span className="text-[#CA8BF6]">{goalObj.label} ({goalObj.range})</span>, {studentName}?
+                                </h2>
+                                <p className="text-sm text-white/75 leading-relaxed">{msg.text}</p>
+                                <div className="pt-1 flex flex-wrap gap-2.5 text-xs">
+                                  <span className="px-4 py-1.5 rounded-full bg-white/10 text-white/90">
+                                    Baseline: <strong className="text-white">{estimatedScore}/90</strong>
+                                  </span>
+                                  <span className="px-4 py-1.5 rounded-full bg-white/10 text-white/90">
+                                    Exam Date: <strong className="text-white">{testDate}</strong>
+                                  </span>
+                                  <span className="px-4 py-1.5 rounded-full bg-[#CA8BF6]/20 text-[#CA8BF6] font-semibold">
+                                    Single-Step Guided Flow
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          ) : msg.sender === 'user' ? (
+                            <div className="px-5 py-3 rounded-full bg-[#212531] text-white text-sm font-medium">
+                              {msg.text}
+                            </div>
+                          ) : (
+                            <div
+                              className={`rounded-[30px] p-6 space-y-4 ${
+                                msg.isNextStepCard
+                                  ? 'bg-white border-2 border-[#CA8BF6]'
+                                  : 'bg-white border border-[#212531]/10'
+                              }`}
+                            >
+                              {msg.isNextStepCard && (
+                                <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#CA8BF6]/20 text-[#212531] text-[11px] font-bold uppercase tracking-wider">
+                                  <Icon name="sparkles" className="w-3.5 h-3.5 text-[#A855F7]" />
+                                  Recommended Next Action
+                                </div>
+                              )}
+                              <div className="flex items-start gap-3.5">
+                                <div className="w-9 h-9 rounded-full bg-[#CA8BF6] text-[#212531] flex items-center justify-center font-title font-bold text-xs shrink-0">
+                                  AI
+                                </div>
+                                <p className="text-sm sm:text-[15px] text-[#212531] leading-relaxed pt-1 whitespace-pre-line">
+                                  {msg.text}
+                                </p>
+                              </div>
+
+                              {msg.suggestedVideo && (
+                                <div className="p-5 rounded-[24px] bg-[#F8F6F0] border border-[#212531]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                                  <div className="space-y-1">
+                                    <span className="inline-block px-3 py-0.5 rounded-full bg-[#CA8BF6]/25 text-[#212531] text-[11px] font-bold">
+                                      {msg.suggestedVideo.stageLabel} • {msg.suggestedVideo.duration}
+                                    </span>
+                                    <h4 className="font-title font-bold text-base text-[#212531]">
+                                      {msg.suggestedVideo.title}
+                                    </h4>
+                                    <p className="text-xs text-[#212531]/65">{msg.suggestedVideo.summary}</p>
+                                  </div>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => setPlayingVideoModal(msg.suggestedVideo)}
+                                      className="px-5 py-2.5 rounded-full bg-[#212531] text-white text-xs font-semibold flex items-center gap-2 hover:bg-[#212531]/90 cursor-pointer"
+                                    >
+                                      <Icon name="play" className="w-3.5 h-3.5 text-[#CA8BF6]" />
+                                      Watch Lesson
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+
+                              {msg.offerPracticeAfter && (
+                                <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      launchPracticeQuestion(
+                                        msg.nextQuestionPreview || pickNextQuestion(currentStage)
+                                      )
+                                    }
+                                    className="px-5 py-2.5 rounded-full bg-[#CA8BF6] text-[#212531] text-xs font-bold flex items-center gap-2 hover:opacity-95 cursor-pointer"
+                                  >
+                                    <Icon name="sparkles" className="w-3.5 h-3.5" />
+                                    Continue to Practice Question →
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+
+                    {/* ============================================================ */}
+                    {/* OFFICIAL PTE EXAM SIMULATOR (PROMINENT TASK FOCUS HEADER)     */}
+                    {/* ============================================================ */}
+                    {activePractice && (
+                      <div className="rounded-[30px] overflow-hidden border-2 border-[#212531] bg-white shadow-lg">
+                        <div className="bg-[#212531] text-white px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+                          <div className="space-y-1">
+                            <div className="flex items-center gap-2">
+                              <span className="px-3 py-0.5 rounded-full bg-[#CA8BF6] text-[#212531] text-[11px] font-extrabold uppercase tracking-wider">
+                                PTE Academic • {activePractice.typeMeta.skill}
+                              </span>
+                              <span className="text-xs text-white/65">Current Task</span>
+                            </div>
+                            <h3 className="font-title text-xl sm:text-2xl font-bold text-white tracking-normal">
+                              {activePractice.typeMeta.name}
+                            </h3>
+                          </div>
+
+                          <div className="flex items-center gap-3 text-xs font-semibold">
+                            {prepCountdown > 0 && !activePractice.submitted ? (
+                              <span className="px-4 py-1.5 rounded-full bg-[#CA8BF6] text-[#212531] font-bold animate-pulse">
+                                Starts in {prepCountdown}s...
+                              </span>
+                            ) : (
+                              <span
+                                className={`px-4 py-1.5 rounded-full flex items-center gap-1.5 ${
+                                  elapsedSeconds > activePractice.typeMeta.answerTime
+                                    ? 'bg-rose-500 text-white'
+                                    : 'bg-white/15 text-white'
+                                }`}
+                              >
+                                <Icon name="clock" className="w-4 h-4 text-[#CA8BF6]" />
+                                Time: {String(Math.floor(elapsedSeconds / 60)).padStart(2, '0')}:
+                                {String(elapsedSeconds % 60).padStart(2, '0')} /{' '}
+                                {String(Math.floor(activePractice.typeMeta.answerTime / 60)).padStart(2, '0')}:
+                                {String(activePractice.typeMeta.answerTime % 60).padStart(2, '0')}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="bg-[#F8F6F0] px-6 py-3.5 border-b border-[#212531]/10 text-xs sm:text-sm text-[#212531] font-semibold">
+                          {activePractice.question.prompt}
+                        </div>
+
+                        <div className="p-6 space-y-5">
+                          {activePractice.question.audioText && (
+                            <div className="max-w-md mx-auto p-4 rounded-[24px] border border-[#212531]/15 bg-[#F8F6F0] space-y-3">
+                              <div className="flex items-center justify-between text-xs font-semibold text-[#212531]">
+                                <span>
+                                  Audio Playback Box{' '}
+                                  {activePractice.question.typeId === 'SMW' && '(Ends with Beep)'}
+                                </span>
+                                <span className="text-[#212531]/60">
+                                  Status: {isSpeakingAudio ? 'Playing' : 'Ready'}
+                                </span>
+                              </div>
+                              <div className="h-2 rounded-full bg-[#212531]/10 overflow-hidden">
+                                <div
+                                  className={`h-full bg-[#CA8BF6] transition-all duration-500 ${
+                                    isSpeakingAudio ? 'w-3/4' : 'w-0'
+                                  }`}
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => playNaturalVoice(activePractice.question.audioText)}
+                                className="px-4 py-2 rounded-full bg-[#212531] text-white text-xs font-semibold flex items-center gap-2 hover:bg-[#212531]/90 cursor-pointer"
+                              >
+                                <Icon name="volume" className="w-3.5 h-3.5 text-[#CA8BF6]" />
+                                {isSpeakingAudio ? 'Playing Audio...' : 'Play Audio Clip'}
+                              </button>
+                            </div>
+                          )}
+
+                          {activePractice.question.passage && (
+                            <div className="p-4 rounded-[22px] bg-[#F8F6F0] border border-[#212531]/10 text-sm text-[#212531] leading-relaxed">
+                              {activePractice.question.passage}
+                            </div>
+                          )}
+
+                          {activePractice.question.questionStem && (
+                            <p className="text-sm font-bold text-[#212531]">
+                              {activePractice.question.questionStem}
+                            </p>
+                          )}
+
+                          {activePractice.question.readingText && (
+                            <div className="p-5 rounded-[22px] bg-[#F8F6F0] border border-[#212531]/10 text-base font-medium text-[#212531] leading-relaxed">
+                              {activePractice.question.readingText}
+                            </div>
+                          )}
+
+                          {/* MODE 1: SINGLE CHOICE MCQ */}
+                          {activePractice.question.mode === 'mcq_single' && (
+                            <div className="space-y-2.5">
+                              {activePractice.question.options.map((opt, idx) => {
+                                const active = selectedChoice === idx;
+                                return (
+                                  <button
+                                    key={`mcq-single-${activePractice.question.id}-${idx}`}
+                                    type="button"
+                                    onClick={() => setSelectedChoice(idx)}
+                                    className={`w-full text-left px-4 py-3.5 rounded-[20px] border text-sm flex items-center gap-3 transition-all cursor-pointer ${
+                                      active
+                                        ? 'bg-[#CA8BF6]/20 border-[#212531] font-semibold text-[#212531]'
+                                        : 'bg-[#F8F6F0]/60 border-[#212531]/10 hover:bg-[#CA8BF6]/10 text-[#212531]/80'
+                                    }`}
+                                  >
+                                    <span
+                                      className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
+                                        active ? 'border-[#212531] bg-[#212531]' : 'border-[#212531]/30 bg-white'
+                                      }`}
+                                    >
+                                      {active && <span className="w-2 h-2 rounded-full bg-[#CA8BF6]" />}
+                                    </span>
+                                    <span>{opt}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {/* MODE 1B: MULTIPLE CHOICE, MULTIPLE ANSWERS */}
+                          {activePractice.question.mode === 'mcq_multiple' && (
+                            <div className="space-y-2.5">
+                              {activePractice.question.options.map((opt, idx) => {
+                                const checked = selectedChoicesMulti.includes(idx);
+                                return (
+                                  <button
+                                    key={`mcq-multi-${activePractice.question.id}-${idx}`}
+                                    type="button"
+                                    onClick={() =>
+                                      setSelectedChoicesMulti((prev) =>
+                                        prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx]
+                                      )
+                                    }
+                                    className={`w-full text-left px-4 py-3.5 rounded-[18px] border text-sm flex items-center gap-3.5 transition-all cursor-pointer ${
+                                      checked
+                                        ? 'bg-[#CA8BF6]/20 border-[#212531] font-semibold text-[#212531]'
+                                        : 'bg-[#F8F6F0]/60 border-[#212531]/10 hover:bg-[#CA8BF6]/10 text-[#212531]/80'
+                                    }`}
+                                  >
+                                    <span
+                                      className={`w-5 h-5 rounded-[6px] border-2 flex items-center justify-center shrink-0 ${
+                                        checked
+                                          ? 'border-[#212531] bg-[#212531] text-[#CA8BF6]'
+                                          : 'border-[#212531]/35 bg-white'
+                                      }`}
+                                    >
+                                      {checked && <Icon name="check" className="w-3.5 h-3.5" />}
+                                    </span>
+                                    <span>{opt}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {/* MODE 2: HIGHLIGHT INCORRECT WORDS */}
+                          {activePractice.question.mode === 'hiw' && (
+                            <div className="p-5 rounded-[22px] bg-[#F8F6F0] border border-[#212531]/10 leading-9 text-base select-none">
+                              {activePractice.question.transcriptWords.map((word, wIdx) => {
+                                const isClicked = hiwClickedIndices.includes(wIdx);
+                                return (
+                                  <button
+                                    key={`hiw-${activePractice.question.id}-${wIdx}`}
+                                    type="button"
+                                    onClick={() =>
+                                      setHiwClickedIndices((prev) =>
+                                        prev.includes(wIdx) ? prev.filter((i) => i !== wIdx) : [...prev, wIdx]
+                                      )
+                                    }
+                                    className={`mx-1 px-2 py-0.5 rounded-lg transition-colors cursor-pointer ${
+                                      isClicked
+                                        ? 'bg-[#CA8BF6] text-[#212531] font-bold'
+                                        : 'hover:bg-[#CA8BF6]/20 text-[#212531]'
+                                    }`}
+                                  >
+                                    {word}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {/* MODE 3: FILL IN THE BLANKS (INLINE DROPDOWN) */}
+                          {activePractice.question.mode === 'fib_dropdown' && (
+                            <div className="p-5 rounded-[22px] bg-[#F8F6F0] border border-[#212531]/10 text-base text-[#212531] leading-10">
+                              {activePractice.question.segments.map((seg, idx) =>
+                                typeof seg === 'string' ? (
+                                  <span key={`dd-text-${idx}`}>{seg}</span>
+                                ) : (
+                                  <select
+                                    key={`dd-blank-${seg.blankId}`}
+                                    value={dropdownAnswers[seg.blankId] || ''}
+                                    onChange={(e) =>
+                                      setDropdownAnswers((prev) => ({
+                                        ...prev,
+                                        [seg.blankId]: e.target.value,
+                                      }))
+                                    }
+                                    className="mx-1.5 px-3 py-1 rounded-full border border-[#212531]/25 bg-white text-sm font-semibold text-[#212531] focus:outline-none focus:border-[#CA8BF6]"
+                                  >
+                                    <option value="">Select...</option>
+                                    {seg.options.map((opt) => (
+                                      <option key={opt} value={opt}>
+                                        {opt}
+                                      </option>
+                                    ))}
+                                  </select>
+                                )
+                              )}
+                            </div>
+                          )}
+
+                          {/* MODE 4: FILL IN THE BLANKS (DRAG & DROP) */}
+                          {activePractice.question.mode === 'fib_drag' && (
+                            <div className="space-y-4">
+                              <div className="p-5 rounded-[22px] bg-[#F8F6F0] border border-[#212531]/10 text-base text-[#212531] leading-10">
+                                {activePractice.question.segments.map((seg, idx) =>
+                                  typeof seg === 'string' ? (
+                                    <span key={`drag-text-${idx}`}>{seg}</span>
+                                  ) : (
+                                    <span
+                                      key={`drag-blank-${seg.blankId}`}
+                                      onDragOver={(e) => e.preventDefault()}
+                                      onDrop={(e) => {
+                                        e.preventDefault();
+                                        const word = e.dataTransfer.getData('text/plain');
+                                        if (word) {
+                                          setDragAnswers((prev) => ({ ...prev, [seg.blankId]: word }));
+                                        }
+                                      }}
+                                      onClick={() => {
+                                        if (selectedBankWord) {
+                                          setDragAnswers((prev) => ({ ...prev, [seg.blankId]: selectedBankWord }));
+                                          setSelectedBankWord(null);
+                                        } else if (dragAnswers[seg.blankId]) {
+                                          setDragAnswers((prev) => {
+                                            const copy = { ...prev };
+                                            delete copy[seg.blankId];
+                                            return copy;
+                                          });
+                                        }
+                                      }}
+                                      className={`inline-flex items-center justify-center min-w-[115px] h-8 mx-1.5 px-3.5 rounded-full border align-middle text-sm font-semibold cursor-pointer ${
+                                        dragAnswers[seg.blankId]
+                                          ? 'bg-[#CA8BF6]/25 border-[#212531] text-[#212531]'
+                                          : 'bg-white border-dashed border-[#212531]/30 text-[#212531]/40'
+                                      }`}
+                                    >
+                                      {dragAnswers[seg.blankId] || 'Drop word'}
+                                    </span>
+                                  )
+                                )}
+                              </div>
+
+                              <div className="p-4 rounded-[22px] bg-[#F8F6F0] border border-[#212531]/15 flex flex-wrap gap-2.5">
+                                {activePractice.question.wordBank.map((word) => {
+                                  const isUsed = Object.values(dragAnswers).includes(word);
+                                  const isSelected = selectedBankWord === word;
+                                  return (
+                                    <button
+                                      key={word}
+                                      type="button"
+                                      draggable={!isUsed}
+                                      onDragStart={(e) => e.dataTransfer.setData('text/plain', word)}
+                                      onClick={() => {
+                                        if (!isUsed) {
+                                          setSelectedBankWord(isSelected ? null : word);
+                                        }
+                                      }}
+                                      className={`px-4 py-1.5 rounded-full text-sm font-semibold border transition-all cursor-pointer ${
+                                        isUsed
+                                          ? 'opacity-35 bg-[#212531]/5 border-[#212531]/10 text-[#212531]/40'
+                                          : isSelected
+                                          ? 'bg-[#212531] text-[#CA8BF6] border-[#212531]'
+                                          : 'bg-white text-[#212531] border-[#212531]/15 hover:bg-[#CA8BF6]/15'
+                                      }`}
+                                    >
+                                      {word}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* MODE 5: REORDER PARAGRAPHS */}
+                          {activePractice.question.mode === 'reorder' && (
+                            <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] gap-3 items-center">
+                              <div className="p-4 rounded-[22px] bg-[#F8F6F0] border border-[#212531]/15 min-h-[240px] space-y-2">
+                                <p className="text-xs font-bold uppercase tracking-wider text-[#212531]/60 px-1">
+                                  Source
+                                </p>
+                                {reorderSource.map((item) => {
+                                  const selected = selectedReorderId === item.id;
+                                  return (
+                                    <div
+                                      key={item.id}
+                                      onClick={() => setSelectedReorderId(item.id)}
+                                      className={`p-3 rounded-2xl border text-xs leading-relaxed cursor-pointer transition-all ${
+                                        selected
+                                          ? 'bg-[#CA8BF6]/25 border-[#212531] font-semibold text-[#212531]'
+                                          : 'bg-white border-[#212531]/10 text-[#212531]/80 hover:border-[#212531]/30'
+                                      }`}
+                                    >
+                                      {item.text}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+
+                              <div className="flex md:flex-col items-center justify-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const found = reorderSource.find((i) => i.id === selectedReorderId);
+                                    if (found) {
+                                      setReorderSource((prev) => prev.filter((i) => i.id !== found.id));
+                                      setReorderTarget((prev) => [...prev, found]);
+                                    }
+                                  }}
+                                  className="p-2.5 rounded-full border border-[#212531]/15 bg-white hover:bg-[#CA8BF6]/20 text-[#212531] cursor-pointer"
+                                >
+                                  <Icon name="chevronRight" className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const found = reorderTarget.find((i) => i.id === selectedReorderId);
+                                    if (found) {
+                                      setReorderTarget((prev) => prev.filter((i) => i.id !== found.id));
+                                      setReorderSource((prev) => [...prev, found]);
+                                    }
+                                  }}
+                                  className="p-2.5 rounded-full border border-[#212531]/15 bg-white hover:bg-[#CA8BF6]/20 text-[#212531] cursor-pointer"
+                                >
+                                  <Icon name="chevronLeft" className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const idx = reorderTarget.findIndex((i) => i.id === selectedReorderId);
+                                    if (idx > 0) {
+                                      const copy = [...reorderTarget];
+                                      [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
+                                      setReorderTarget(copy);
+                                    }
+                                  }}
+                                  className="p-2.5 rounded-full border border-[#212531]/15 bg-white hover:bg-[#CA8BF6]/20 text-[#212531] cursor-pointer"
+                                >
+                                  <Icon name="arrowUp" className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const idx = reorderTarget.findIndex((i) => i.id === selectedReorderId);
+                                    if (idx !== -1 && idx < reorderTarget.length - 1) {
+                                      const copy = [...reorderTarget];
+                                      [copy[idx], copy[idx + 1]] = [copy[idx + 1], copy[idx]];
+                                      setReorderTarget(copy);
+                                    }
+                                  }}
+                                  className="p-2.5 rounded-full border border-[#212531]/15 bg-white hover:bg-[#CA8BF6]/20 text-[#212531] cursor-pointer"
+                                >
+                                  <Icon name="arrowDown" className="w-4 h-4" />
+                                </button>
+                              </div>
+
+                              <div className="p-4 rounded-[22px] bg-[#CA8BF6]/10 border border-[#212531]/20 min-h-[240px] space-y-2">
+                                <p className="text-xs font-bold uppercase tracking-wider text-[#212531] px-1">
+                                  Target (Ordered)
+                                </p>
+                                {reorderTarget.length === 0 && (
+                                  <p className="text-xs text-[#212531]/50 italic p-3">
+                                    Click a box on the left and press → to arrange paragraphs here.
+                                  </p>
+                                )}
+                                {reorderTarget.map((item, idx) => {
+                                  const selected = selectedReorderId === item.id;
+                                  return (
+                                    <div
+                                      key={item.id}
+                                      onClick={() => setSelectedReorderId(item.id)}
+                                      className={`p-3 rounded-2xl border text-xs leading-relaxed cursor-pointer transition-all flex gap-2 ${
+                                        selected
+                                          ? 'bg-white border-[#212531] font-semibold text-[#212531]'
+                                          : 'bg-white/90 border-[#212531]/10 text-[#212531]/85'
+                                      }`}
+                                    >
+                                      <span className="font-bold text-[#212531]">{idx + 1}.</span>
+                                      <span>{item.text}</span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* MODE 6: SPEAKING MICROPHONE RECORDER + LIVE TRANSCRIPT CAPTURE */}
+                          {activePractice.question.mode === 'speaking' && (
+                            <div className="max-w-lg mx-auto p-5 rounded-[24px] border border-[#212531]/15 bg-[#F8F6F0] space-y-3.5">
+                              <div className="flex items-center justify-between text-xs font-semibold text-[#212531]">
+                                <span>Recorded Answer</span>
+                                <span className="text-[#212531]/65">
+                                  {recordingStatus === 'recording'
+                                    ? `Recording... ${recordingSeconds}s`
+                                    : recordingStatus === 'recorded'
+                                    ? `Completed (${recordingSeconds}s)`
+                                    : 'Microphone Ready'}
+                                </span>
+                              </div>
+                              <div className="h-2.5 rounded-full bg-[#212531]/10 overflow-hidden">
+                                <div
+                                  className={`h-full transition-all duration-300 ${
+                                    recordingStatus === 'recording'
+                                      ? 'bg-rose-500 w-2/3 animate-pulse'
+                                      : recordingStatus === 'recorded'
+                                      ? 'bg-[#CA8BF6] w-full'
+                                      : 'w-0'
+                                  }`}
+                                />
+                              </div>
+
+                              {(spokenTranscript || interimTranscript) && (
+                                <div className="p-3 rounded-2xl bg-white border border-[#212531]/10 text-xs text-[#212531]">
+                                  <span className="font-bold text-[#A855F7] uppercase mr-1.5">Detected Speech:</span>
+                                  <span>{spokenTranscript}</span>
+                                  {interimTranscript && <span className="text-[#212531]/50 italic"> {interimTranscript}</span>}
+                                </div>
+                              )}
+
+                              <div className="flex flex-wrap items-center gap-2.5">
+                                {recordingStatus !== 'recording' ? (
+                                  <button
+                                    type="button"
+                                    onClick={startRecording}
+                                    className="px-4 py-2 rounded-full bg-[#212531] text-white text-xs font-semibold flex items-center gap-2 hover:bg-[#212531]/90 cursor-pointer"
+                                  >
+                                    <Icon name="mic" className="w-3.5 h-3.5 text-[#CA8BF6]" />
+                                    {recordingStatus === 'recorded' ? 'Re-Record' : 'Start Recording'}
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={stopRecording}
+                                    className="px-4 py-2 rounded-full bg-rose-600 text-white text-xs font-semibold flex items-center gap-2 hover:bg-rose-700 cursor-pointer"
+                                  >
+                                    <Icon name="square" className="w-3.5 h-3.5" />
+                                    Stop Recording
+                                  </button>
+                                )}
+                                {recordedAudioUrl && (
+                                  <audio controls src={recordedAudioUrl} className="h-8 max-w-[180px]" />
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* MODE 7: WRITING / DICTATION TEXTAREA */}
+                          {activePractice.question.mode === 'writing' && (
+                            <div className="space-y-2">
+                              <textarea
+                                rows={4}
+                                value={textAnswer}
+                                onChange={(e) => setTextAnswer(e.target.value)}
+                                placeholder="Type your response carefully here..."
+                                className="w-full p-4 rounded-[22px] bg-[#F8F6F0] border border-[#212531]/15 text-sm text-[#212531] focus:outline-none focus:border-[#CA8BF6] focus:bg-white"
+                              />
+                              <div className="flex justify-between text-xs text-[#212531]/60">
+                                <span>
+                                  Word Count:{' '}
+                                  <strong>{textAnswer.trim().split(/\s+/).filter(Boolean).length}</strong>
+                                </span>
+                                <span>Check spelling &amp; punctuation before submitting</span>
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="pt-3 flex items-center justify-between border-t border-[#212531]/10">
+                            <span className="text-xs text-[#212531]/60">
+                              Rule: {activePractice.typeMeta.timeRule}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={handleSubmitPractice}
+                              className="px-6 py-2.5 rounded-full bg-[#212531] text-white text-xs font-bold hover:bg-[#212531]/90 cursor-pointer"
+                            >
+                              Submit Answer
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Bottom Full-Pill Prompt Bar */}
+                  <div className="p-4 mt-4 bg-white/95 backdrop-blur-md border border-[#212531]/10 rounded-full mx-4 sm:mx-6">
+                    <form
+                      onSubmit={handleSendChat}
+                      className="flex items-center gap-2 bg-[#F8F6F0] border border-[#212531]/15 rounded-full px-5 py-2 focus-within:border-[#CA8BF6] focus-within:bg-white transition-all"
+                    >
+                      <input
+                        type="text"
+                        value={chatInput}
+                        onChange={(e) => setChatInput(e.target.value)}
+                        placeholder="Ask your AI Coach anything about PTE rules, scoring, or your study plan..."
+                        className="flex-1 bg-transparent text-sm text-[#212531] placeholder-[#212531]/45 focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        className="p-2.5 rounded-full bg-[#212531] text-[#CA8BF6] hover:bg-[#212531]/90 transition-colors cursor-pointer"
+                      >
+                        <Icon name="send" className="w-3.5 h-3.5" />
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              )}
+
+              {/* ================================================================ */}
+              {/* TAB 2: VIDEO LESSONS & STUDY PATH                                */}
+              {/* ================================================================ */}
+              {activeTab === 'roadmap' && (
+                <div className="max-w-5xl w-full mx-auto px-4 sm:px-6 pt-8 space-y-8">
+                  <div className="p-7 rounded-[32px] bg-[#212531] text-white shadow-md flex flex-col md:flex-row md:items-center justify-between gap-6">
+                    <div className="space-y-2 max-w-xl">
+                      <span className="inline-block px-3.5 py-1 rounded-full bg-[#CA8BF6]/20 text-[#CA8BF6] text-xs font-bold">
+                        Two-Stage Adaptive Curriculum • {goalObj.label} ({goalObj.range})
+                      </span>
+                      <h2 className="font-title text-2xl sm:text-3xl font-bold">
+                        Video Lessons &amp; Study Path
+                      </h2>
+                      <p className="text-xs sm:text-sm text-white/70 leading-relaxed">
+                        Stage 1 builds your exam foundation across 5 Overview modules. Completing Stage 1 unlocks all 22 task-specific Stage 2 video modules.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row md:flex-col items-start sm:items-center md:items-end gap-3 shrink-0">
+                      <div className="px-4 py-2.5 rounded-2xl bg-white/10 text-xs">
+                        <span className="text-white/60">Completed Lessons: </span>
+                        <strong className="text-[#CA8BF6]">
+                          {completedOverviewIds.length + completedStage2Videos.length} / 57
+                        </strong>
+                      </div>
+                      {!isStage2Unlocked && (
+                        <button
+                          type="button"
+                          onClick={() => setStage2UnlockedManual(true)}
+                          className="px-4 py-2 rounded-full bg-[#CA8BF6] text-[#212531] text-xs font-bold hover:opacity-95 cursor-pointer"
+                        >
+                          Unlock Stage 2 Early
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <section className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-title text-lg font-bold text-[#212531]">
+                        Stage 1: Exam Overview &amp; Pacing Foundation ({completedOverviewIds.length}/5)
+                      </h3>
+                      <span className="text-xs font-semibold text-[#212531]/60">Days 1–2 Priority</span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {STAGE_1_OVERVIEW_VIDEOS.map((vid) => {
+                        const done = completedOverviewIds.includes(vid.id);
+                        return (
+                          <div
+                            key={vid.id}
+                            className="p-5 rounded-[28px] bg-white border border-[#212531]/10 flex flex-col justify-between gap-4"
+                          >
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between">
+                                <span className="px-3 py-0.5 rounded-full bg-[#F8F6F0] text-xs font-bold text-[#212531]/70">
+                                  {vid.duration}
+                                </span>
+                                {done && (
+                                  <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-600">
+                                    <Icon name="checkCircle" className="w-4 h-4" /> Completed
+                                  </span>
+                                )}
+                              </div>
+                              <h4 className="font-title font-bold text-base text-[#212531]">{vid.title}</h4>
+                              <p className="text-xs text-[#212531]/65 leading-relaxed">{vid.summary}</p>
+                            </div>
+
+                            <div className="space-y-2 pt-2 border-t border-[#212531]/10">
+                              <input
+                                type="url"
+                                value={videoUrls[vid.id] || ''}
+                                onChange={(e) => setVideoUrls((prev) => ({ ...prev, [vid.id]: e.target.value }))}
+                                placeholder="Attach your custom video URL (MP4 / YouTube / Vimeo)..."
+                                className="w-full px-3.5 py-1.5 rounded-full bg-[#F8F6F0] border border-[#212531]/10 text-xs text-[#212531] focus:outline-none focus:border-[#CA8BF6]"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPlayingVideoModal({
+                                    ...vid,
+                                    stageLabel: 'Stage 1 • Exam Overview',
+                                  })
+                                }
+                                className="w-full py-2.5 rounded-full bg-[#212531] text-white text-xs font-semibold flex items-center justify-center gap-2 hover:bg-[#212531]/90 cursor-pointer"
+                              >
+                                <Icon name="play" className="w-3.5 h-3.5 text-[#CA8BF6]" />
+                                Play Overview Lesson
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+
+                  <section className="space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        {isStage2Unlocked ? (
+                          <Icon name="unlock" className="w-5 h-5 text-[#A855F7]" />
+                        ) : (
+                          <Icon name="lock" className="w-5 h-5 text-[#212531]/50" />
+                        )}
+                        <h3 className="font-title text-lg font-bold text-[#212531]">
+                          Stage 2: All 22 PTE Question Types
+                        </h3>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {['All', 'Speaking', 'Writing', 'Reading', 'Listening'].map((skill) => (
+                          <button
+                            key={skill}
+                            type="button"
+                            onClick={() => setRoadmapSkillFilter(skill)}
+                            className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                              roadmapSkillFilter === skill
+                                ? 'bg-[#212531] text-white'
+                                : 'bg-white border border-[#212531]/10 text-[#212531]/75 hover:bg-[#CA8BF6]/15'
+                            }`}
+                          >
+                            {skill}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {PTE_QUESTION_TYPES.filter(
+                        (t) => roadmapSkillFilter === 'All' || t.skill === roadmapSkillFilter
+                      ).map((t) => (
+                        <div
+                          key={t.id}
+                          className={`p-5 rounded-[28px] bg-white border border-[#212531]/10 space-y-3.5 transition-all ${
+                            !isStage2Unlocked ? 'opacity-65' : ''
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="px-3 py-0.5 rounded-full bg-[#CA8BF6]/20 text-[#212531] text-xs font-bold">
+                              {t.skill}
+                            </span>
+                            <span className="text-xs font-semibold text-[#212531]/55">
+                              Time Limit: {t.answerTime}s
+                            </span>
+                          </div>
+                          <div>
+                            <h4 className="font-title font-bold text-base text-[#212531]">{t.name}</h4>
+                            <p className="text-xs text-[#212531]/65 mt-1">{t.timeRule}</p>
+                          </div>
+
+                          <input
+                            type="url"
+                            value={videoUrls[`int-${t.id}`] || ''}
+                            onChange={(e) =>
+                              setVideoUrls((prev) => ({ ...prev, [`int-${t.id}`]: e.target.value }))
+                            }
+                            placeholder={`Attach custom video URL for ${t.name}...`}
+                            className="w-full px-3.5 py-1.5 rounded-full bg-[#F8F6F0] border border-[#212531]/10 text-xs text-[#212531] focus:outline-none focus:border-[#CA8BF6]"
+                          />
+
+                          <div className="flex flex-wrap gap-2 pt-1">
+                            <button
+                              type="button"
+                              disabled={!isStage2Unlocked}
+                              onClick={() =>
+                                setPlayingVideoModal({
+                                  id: `int-${t.id}`,
+                                  typeId: t.id,
+                                  title: `${t.name} — Interface Introduction`,
+                                  duration: '03:15',
+                                  stageLabel: `Stage 2 • ${t.skill}`,
+                                  summary: `Walkthrough of the exact Pearson exam screen, timers, and controls for ${t.name}.`,
+                                })
+                              }
+                              className="px-3.5 py-2 rounded-full bg-[#212531] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40 hover:bg-[#212531]/90 cursor-pointer"
+                            >
+                              <Icon name="play" className="w-3 h-3 text-[#CA8BF6]" />
+                              Interface Intro
+                            </button>
+
+                            {t.hasTaskReq && (
+                              <button
+                                type="button"
+                                disabled={!isStage2Unlocked}
+                                onClick={() =>
+                                  setPlayingVideoModal({
+                                    id: `req-${t.id}`,
+                                    typeId: t.id,
+                                    title: `${t.name} — Task Requirements`,
+                                    duration: '04:40',
+                                    stageLabel: `Stage 2 • ${t.skill}`,
+                                    summary: `Official scoring criteria, word/time limits, and form requirements for ${t.name}.`,
+                                  })
+                                }
+                                className="px-3.5 py-2 rounded-full bg-[#F8F6F0] border border-[#212531]/15 text-[#212531] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-40 hover:bg-[#CA8BF6]/15 cursor-pointer"
+                              >
+                                <Icon name="play" className="w-3 h-3 text-[#A855F7]" />
+                                Task Req
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              disabled={!isStage2Unlocked}
+                              onClick={() =>
+                                setPlayingVideoModal({
+                                  id: `tips-${t.id}`,
+                                  typeId: t.id,
+                                  title: `${t.name} — Tips & Techniques`,
+                                  duration: '06:10',
+                                  stageLabel: `Stage 2 • ${t.skill}`,
+                                  summary: `Proven templates, elimination shortcuts, and time-saving tactics for ${t.name}.`,
+                                })
+                              }
+                              className="px-3.5 py-2 rounded-full bg-[#CA8BF6] text-[#212531] text-xs font-bold flex items-center gap-1.5 disabled:opacity-40 hover:opacity-95 cursor-pointer"
+                            >
+                              <Icon name="play" className="w-3 h-3" />
+                              Tips &amp; Tech
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                </div>
+              )}
+
+              {/* ================================================================ */}
+              {/* TAB 3: PREDICTIVE SCORE & TIME-RULE ANALYTICS REPORT             */}
+              {/* ================================================================ */}
+              {activeTab === 'report' && (
+                <div className="max-w-5xl w-full mx-auto px-4 sm:px-6 pt-8 space-y-8">
+                  <div>
+                    <span className="inline-block px-3.5 py-1 rounded-full bg-[#CA8BF6]/20 text-[#212531] text-xs font-bold mb-2">
+                      Test-Day Readiness Forecast
+                    </span>
+                    <h2 className="font-title text-2xl sm:text-3xl font-bold text-[#212531]">
+                      Accuracy &amp; Time-Rule Analytics
+                    </h2>
+                    <p className="text-sm text-[#212531]/65 mt-1">
+                      Combines your right/wrong response accuracy with official PTE time-limit compliance to predict your exam score.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div className="p-6 rounded-[28px] bg-[#212531] text-white space-y-1">
+                      <p className="text-xs text-white/60">Predicted Exam Score</p>
+                      <p className="font-title text-3xl font-bold text-[#CA8BF6]">{predictedExamScore} / 90</p>
+                      <p className="text-xs text-white/70">Target: {goalObj.range}</p>
+                    </div>
+                    <div className="p-6 rounded-[28px] bg-white border border-[#212531]/10 space-y-1">
+                      <p className="text-xs text-[#212531]/60">Answer Accuracy</p>
+                      <p className="font-title text-3xl font-bold text-[#212531]">{accuracyRate}%</p>
+                      <p className="text-xs text-[#212531]/60">
+                        {totalCorrect} right / {Math.max(0, totalAttempted - totalCorrect)} wrong
+                      </p>
+                    </div>
+                    <div className="p-6 rounded-[28px] bg-white border border-[#212531]/10 space-y-1">
+                      <p className="text-xs text-[#212531]/60">Time-Rule Compliance</p>
+                      <p className="font-title text-3xl font-bold text-[#212531]">{timeComplianceRate}%</p>
+                      <p className="text-xs text-[#212531]/60">Within official pacing limits</p>
+                    </div>
+                    <div className="p-6 rounded-[28px] bg-white border border-[#212531]/10 space-y-1">
+                      <p className="text-xs text-[#212531]/60">Diagnostic Baseline</p>
+                      <p className="font-title text-3xl font-bold text-[#212531]">{estimatedScore} / 90</p>
+                      <p className="text-xs text-[#212531]/60">{daysUntilExam} days to exam</p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                    <div className="p-6 rounded-[30px] bg-white border border-[#212531]/10 space-y-4">
+                      <h3 className="font-title text-base font-bold text-[#212531]">
+                        4-Skill Communicative Score Projection
+                      </h3>
+                      <div className="space-y-3.5">
+                        {['Speaking', 'Writing', 'Reading', 'Listening'].map((skill) => {
+                          const skillItems = practiceHistory.filter((p) => p.skill === skill);
+                          const skillAcc =
+                            skillItems.length > 0
+                              ? Math.round(
+                                  skillItems.reduce((acc, cur) => acc + cur.scorePercent, 0) / skillItems.length
+                                )
+                              : null;
+                          const skillScore =
+                            skillAcc !== null
+                              ? Math.min(90, Math.max(40, Math.round(estimatedScore + (skillAcc - 65) * 0.2)))
+                              : estimatedScore;
+                          return (
+                            <div key={skill} className="space-y-1.5">
+                              <div className="flex justify-between text-xs font-semibold">
+                                <span className="text-[#212531]">{skill}</span>
+                                <span className="text-[#212531]/75">
+                                  {skillScore} / 90{' '}
+                                  <span className="text-[#212531]/45">
+                                    ({skillItems.length} attempt{skillItems.length === 1 ? '' : 's'})
+                                  </span>
+                                </span>
+                              </div>
+                              <div className="h-2.5 rounded-full bg-[#F8F6F0] overflow-hidden">
+                                <div
+                                  className="h-full bg-[#CA8BF6] rounded-full transition-all duration-300"
+                                  style={{ width: `${Math.round((skillScore / 90) * 100)}%` }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="p-6 rounded-[30px] bg-white border border-[#212531]/10 space-y-4">
+                      <h3 className="font-title text-base font-bold text-[#212531]">
+                        Exam Pacing &amp; Readiness Diagnostics
+                      </h3>
+                      <div className="space-y-3 text-xs text-[#212531]/80">
+                        <div className="p-3.5 rounded-2xl bg-[#F8F6F0] flex items-center justify-between">
+                          <span>Target Goal Gap</span>
+                          <strong className="text-[#212531]">
+                            {predictedExamScore >= goalObj.min
+                              ? `On Track for ${goalObj.label} (${goalObj.range})`
+                              : `+${goalObj.min - predictedExamScore} pts needed for ${goalObj.label}`}
+                          </strong>
+                        </div>
+                        <div className="p-3.5 rounded-2xl bg-[#F8F6F0] flex items-center justify-between">
+                          <span>High-Yield Priority</span>
+                          <strong className="text-[#212531]">Read Aloud, Repeat Sentence, FIB &amp; WFD</strong>
+                        </div>
+                        <div className="p-3.5 rounded-2xl bg-[#F8F6F0] flex items-center justify-between">
+                          <span>Time Management Advice</span>
+                          <strong className="text-[#212531]">
+                            {timeComplianceRate >= 80
+                              ? 'Excellent pacing discipline'
+                              : 'Trim MCQ & Reorder time to protect WFD'}
+                          </strong>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <section className="p-6 rounded-[32px] bg-white border border-[#212531]/10 space-y-4">
+                    <h3 className="font-title text-lg font-bold text-[#212531]">
+                      Recent Timed Practice Attempts ({practiceHistory.length})
+                    </h3>
+                    {practiceHistory.length === 0 ? (
+                      <p className="text-sm text-[#212531]/60 py-4">
+                        No timed questions submitted yet. Complete a practice question in the AI Study Coach tab to populate your predictive analytics.
+                      </p>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead>
+                            <tr className="border-b border-[#212531]/10 text-[#212531]/60">
+                              <th className="py-3 px-3">Question Type</th>
+                              <th className="py-3 px-3">Skill</th>
+                              <th className="py-3 px-3">Result</th>
+                              <th className="py-3 px-3">Time Taken</th>
+                              <th className="py-3 px-3">Pacing Status</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#212531]/10">
+                            {practiceHistory.map((item) => (
+                              <tr key={item.id}>
+                                <td className="py-3 px-3 font-semibold text-[#212531]">{item.typeName}</td>
+                                <td className="py-3 px-3 text-[#212531]/70">{item.skill}</td>
+                                <td className="py-3 px-3">
+                                  <span
+                                    className={`px-2.5 py-0.5 rounded-full font-bold ${
+                                      item.isCorrect
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : 'bg-rose-100 text-rose-800'
+                                    }`}
+                                  >
+                                    {item.scorePercent}%
+                                  </span>
+                                </td>
+                                <td className="py-3 px-3 font-medium">
+                                  {item.timeTaken}s / {item.allowedTime}s
+                                </td>
+                                <td className="py-3 px-3">
+                                  {item.withinTimeRule ? (
+                                    <span className="text-emerald-600 font-semibold">✓ Optimal Pace</span>
+                                  ) : (
+                                    <span className="text-amber-600 font-semibold">⚠ Over Limit</span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </section>
+                </div>
+              )}
+            </div>
+
+            <TirusFooter />
+          </main>
+
+          {/* ==================================================================== */}
+          {/* NETFLIX-STYLE CINEMA VIDEO LESSON MODAL                              */}
+          {/* ==================================================================== */}
+          {playingVideoModal && (
+            <div className="fixed inset-0 z-50 bg-[#12141C]/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
+              <div className="max-w-5xl w-full rounded-[32px] bg-[#181B24] text-white border border-white/15 overflow-hidden shadow-2xl my-auto">
+                <div className="px-6 py-4 bg-[#12141C] border-b border-white/10 flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <span className="px-3 py-1 rounded-full bg-[#CA8BF6] text-[#212531] text-[11px] font-extrabold uppercase tracking-wider">
+                      PTE Studio Cinema
+                    </span>
+                    <span className="text-xs text-white/70 font-medium">{playingVideoModal.stageLabel}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopAllAudio();
+                      setPlayingVideoModal(null);
+                    }}
+                    className="px-4 py-1.5 rounded-full bg-white/10 text-white text-xs font-semibold hover:bg-white/20 cursor-pointer"
+                  >
+                    ✕ Close Theater
+                  </button>
+                </div>
+
+                <div className="bg-black">
+                  {videoUrls[playingVideoModal.id] ? (
+                    <video
+                      controls
+                      autoPlay
+                      src={videoUrls[playingVideoModal.id]}
+                      className="w-full aspect-video max-h-[62vh] mx-auto"
+                    />
+                  ) : (
+                    <div className="aspect-video max-h-[62vh] w-full bg-gradient-to-t from-[#181B24] via-[#261D33] to-[#212531] p-8 sm:p-14 flex flex-col justify-end relative overflow-hidden">
+                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                        <div className="w-24 h-24 rounded-full bg-[#CA8BF6]/20 flex items-center justify-center backdrop-blur-xs border border-[#CA8BF6]/40">
+                          <div className="w-16 h-16 rounded-full bg-[#CA8BF6] text-[#212531] flex items-center justify-center shadow-lg">
+                            <Icon name="play" className="w-7 h-7 ml-0.5" />
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="relative z-10 max-w-2xl space-y-3">
+                        <div className="flex items-center gap-2.5 text-xs font-semibold">
+                          <span className="px-2.5 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                            98% Match for {goalObj.label}
+                          </span>
+                          <span className="text-white/70">{playingVideoModal.duration}</span>
+                          <span className="px-2 py-0.5 rounded border border-white/25 text-[10px] text-white/80">
+                            HD 1080p
+                          </span>
+                        </div>
+                        <h3 className="font-title text-2xl sm:text-4xl font-bold text-white leading-tight">
+                          {playingVideoModal.title}
+                        </h3>
+                        <p className="text-sm text-white/75 leading-relaxed">
+                          {playingVideoModal.summary}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-6 sm:px-8 bg-[#181B24] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => playNaturalVoice(playingVideoModal.summary)}
+                      className="px-5 py-2.5 rounded-full bg-white text-[#212531] text-xs font-bold flex items-center gap-2 hover:bg-white/90 cursor-pointer"
+                    >
+                      <Icon name="volume" className="w-4 h-4 text-[#A855F7]" />
+                      {isSpeakingAudio ? 'Narrating Lesson...' : 'Play Audio Lesson'}
+                    </button>
+                    <span className="text-xs text-white/55">
+                      Attach your own video file in the Video Lessons tab anytime.
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleCompleteVideo(playingVideoModal)}
+                    className="px-7 py-3 rounded-full bg-[#CA8BF6] text-[#212531] text-xs sm:text-sm font-bold hover:opacity-95 shadow-lg cursor-pointer shrink-0"
+                  >
+                    Mark Watched &amp; Continue Flow →
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
