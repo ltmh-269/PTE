@@ -807,8 +807,11 @@
       // --- ELEVENLABS & STUDIO VOICE STATE ---
       const [elevenLabsKey, setElevenLabsKey] = useState(saved?.elevenLabsKey ?? '');
       const [elevenLabsVoiceId, setElevenLabsVoiceId] = useState(saved?.elevenLabsVoiceId ?? '21m00Tcm4TlvDq8ikWAM');
+      const [elevenLabsBaseUrl, setElevenLabsBaseUrl] = useState(
+        saved?.elevenLabsBaseUrl ?? 'https://api.elevenlabs.io'
+      );
       const [voiceStatus, setVoiceStatus] = useState(
-        saved?.elevenLabsKey ? 'ElevenLabs Key Loaded • Ready' : 'Studio Neural Voice Ready'
+        saved?.elevenLabsKey ? 'ElevenLabs Key Loaded • Ready' : 'Enter ElevenLabs API Key for Studio Voice'
       );
       const [isSpeakingAudio, setIsSpeakingAudio] = useState(false);
       const audioRef = useRef(null);
@@ -1127,63 +1130,94 @@
         // 1. Direct ElevenLabs API when user provides an ElevenLabs API key
         const trimmedKey = elevenLabsKey.trim();
         const trimmedVoiceId = (elevenLabsVoiceId || '21m00Tcm4TlvDq8ikWAM').trim();
-        if (trimmedKey.length > 5) {
+        const cleanBaseUrl = (elevenLabsBaseUrl || 'https://api.elevenlabs.io').trim().replace(/\/+$/, '');
+
+        if (trimmedKey.length > 0) {
           try {
-            setVoiceStatus('Streaming from ElevenLabs API...');
+            setVoiceStatus('Calling ElevenLabs TTS...');
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 8000);
-            const res = await fetch(
-              `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(trimmedVoiceId)}`,
-              {
-                method: 'POST',
-                headers: {
-                  'xi-api-key': trimmedKey,
-                  'Content-Type': 'application/json',
-                  Accept: 'audio/mpeg',
+            const timeoutId = setTimeout(() => controller.abort(), 12000);
+
+            const endpoint = `${cleanBaseUrl}/v1/text-to-speech/${encodeURIComponent(
+              trimmedVoiceId
+            )}?output_format=mp3_44100_128`;
+
+            const res = await fetch(endpoint, {
+              method: 'POST',
+              mode: 'cors',
+              headers: {
+                'xi-api-key': trimmedKey,
+                'Content-Type': 'application/json',
+                Accept: 'audio/mpeg',
+              },
+              body: JSON.stringify({
+                text: cleanText,
+                model_id: 'eleven_multilingual_v2',
+                voice_settings: {
+                  stability: 0.5,
+                  similarity_boost: 0.78,
+                  style: 0.15,
+                  use_speaker_boost: true,
                 },
-                body: JSON.stringify({
-                  text: cleanText,
-                  model_id: 'eleven_turbo_v2_5',
-                  voice_settings: {
-                    stability: 0.55,
-                    similarity_boost: 0.8,
-                  },
-                }),
-                signal: controller.signal,
-              }
-            );
+              }),
+              signal: controller.signal,
+            });
             clearTimeout(timeoutId);
+
             if (!res.ok) {
-              const errBody = await res.text().catch(() => '');
-              throw new Error(`ElevenLabs ${res.status}: ${errBody}`);
+              let errDetail = `HTTP ${res.status}`;
+              try {
+                const errJson = await res.json();
+                errDetail = errJson?.detail?.message || errJson?.detail || errJson?.message || errDetail;
+              } catch {
+                const errTxt = await res.text().catch(() => '');
+                if (errTxt) errDetail = `${errDetail}: ${errTxt.slice(0, 90)}`;
+              }
+              throw new Error(errDetail);
             }
+
             const audioBlob = await res.blob();
             if (!speechLockRef.current) return;
+            if (!audioBlob || audioBlob.size < 100) {
+              throw new Error('Empty audio stream returned by ElevenLabs');
+            }
+
             const audioUrl = URL.createObjectURL(audioBlob);
-            const audio = new Audio(audioUrl);
+            const audio = new Audio();
+            audio.preload = 'auto';
+            audio.src = audioUrl;
             audioRef.current = audio;
-            setVoiceStatus(isVerificationTest ? 'ElevenLabs API Verified ✓' : 'ElevenLabs Voice Active');
+
+            setVoiceStatus(
+              isVerificationTest ? 'ElevenLabs Connected & Verified ✓' : 'ElevenLabs Voice Playing ✓'
+            );
+
             audio.onended = () => {
               URL.revokeObjectURL(audioUrl);
               finishPlayback();
             };
             audio.onerror = () => {
               URL.revokeObjectURL(audioUrl);
+              setVoiceStatus('Audio Playback Blocked by Browser');
               speechLockRef.current = false;
               setIsSpeakingAudio(false);
             };
+
             await audio.play();
             return;
           } catch (err) {
-            setVoiceStatus('ElevenLabs Error • Check Key / Voice ID');
-            if (isVerificationTest) {
-              finishPlayback();
-              return;
-            }
+            const msg =
+              err?.name === 'AbortError'
+                ? 'ElevenLabs Request Timed Out'
+                : err?.message || 'ElevenLabs Connection Failed';
+            setVoiceStatus(`ElevenLabs Error: ${msg}`);
+            // Do NOT silently play robotic speechSynthesis when ElevenLabs was invoked
+            finishPlayback();
+            return;
           }
         }
 
-        // 2. High-Fidelity Human Neural Voice via Gemini 2.5 Flash TTS
+        // 2. When no ElevenLabs key is provided, use Gemini Neural TTS if available
         try {
           const apiKey = '';
           const ttsUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`;
@@ -1193,7 +1227,7 @@
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              contents: [{ parts: [{ text: `Read naturally in a warm, clear academic English voice: ${cleanText}` }] }],
+              contents: [{ parts: [{ text: `Read naturally in a clear academic English voice: ${cleanText}` }] }],
               generationConfig: {
                 responseModalities: ['AUDIO'],
                 speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Sulafat' } } },
@@ -1209,7 +1243,7 @@
               const wavUrl = pcmToWavUrl(inlineData.data, 24000);
               const audio = new Audio(wavUrl);
               audioRef.current = audio;
-              if (!trimmedKey) setVoiceStatus('Studio Neural Voice Active');
+              setVoiceStatus(isVerificationTest ? 'Studio Neural Verified' : 'Studio Neural Voice Active');
               audio.onended = finishPlayback;
               audio.onerror = finishPlayback;
               await audio.play();
@@ -1218,22 +1252,9 @@
           }
         } catch (e) {}
 
-        // 3. Instant Natural Browser Neural Fallback
-        if (typeof window !== 'undefined' && 'speechSynthesis' in window && speechLockRef.current) {
-          const utter = new SpeechSynthesisUtterance(cleanText);
-          const voices = window.speechSynthesis.getVoices();
-          const preferred =
-            voices.find((v) => /Google US English|Aria|Jenny|Samantha|Daniel|Natural/i.test(v.name)) ||
-            voices.find((v) => v.lang.startsWith('en'));
-          if (preferred) utter.voice = preferred;
-          utter.rate = 0.96;
-          utter.pitch = 1.02;
-          utter.onend = finishPlayback;
-          utter.onerror = finishPlayback;
-          window.speechSynthesis.speak(utter);
-        } else {
-          finishPlayback();
-        }
+        // 3. Fallback if neither ElevenLabs key nor Gemini TTS audio is available
+        setVoiceStatus('Add ElevenLabs API Key for HD Voice');
+        finishPlayback();
       };
 
       // ============================================================================
@@ -2377,16 +2398,16 @@ Answer the student's question directly, thoroughly, and clearly in a friendly co
                   {isSpeakingAudio ? 'Playing...' : 'Test Voice'}
                 </button>
               </div>
-              <p className="text-[11px] text-[#212531]/65 truncate">{voiceStatus}</p>
+              <p className="text-[11px] text-[#212531]/70 break-words leading-snug">{voiceStatus}</p>
               <input
                 type="password"
                 value={elevenLabsKey}
                 onChange={(e) => {
                   setElevenLabsKey(e.target.value);
                   setVoiceStatus(
-                    e.target.value.trim().length > 5
-                      ? 'ElevenLabs Key Entered • Click Test Voice'
-                      : 'Studio Neural Voice Ready'
+                    e.target.value.trim().length > 0
+                      ? 'ElevenLabs Key Ready • Click Test Voice'
+                      : 'Enter ElevenLabs API Key for Studio Voice'
                   );
                 }}
                 placeholder="Paste ElevenLabs API Key..."
@@ -2397,6 +2418,13 @@ Answer the student's question directly, thoroughly, and clearly in a friendly co
                 value={elevenLabsVoiceId}
                 onChange={(e) => setElevenLabsVoiceId(e.target.value)}
                 placeholder="Voice ID (e.g. 21m00Tcm4TlvDq8ikWAM)"
+                className="w-full px-3.5 py-1.5 rounded-full bg-white border border-[#212531]/15 text-xs text-[#212531] placeholder-[#212531]/40 focus:outline-none focus:border-[#CA8BF6]"
+              />
+              <input
+                type="text"
+                value={elevenLabsBaseUrl}
+                onChange={(e) => setElevenLabsBaseUrl(e.target.value)}
+                placeholder="API Base URL (default: https://api.elevenlabs.io)"
                 className="w-full px-3.5 py-1.5 rounded-full bg-white border border-[#212531]/15 text-xs text-[#212531] placeholder-[#212531]/40 focus:outline-none focus:border-[#CA8BF6]"
               />
               <div className="pt-1 flex items-center justify-between text-[11px] text-[#212531]/60 border-t border-[#212531]/10">
