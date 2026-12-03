@@ -1248,33 +1248,16 @@
 
         const playPublicNeuralFallback = async () => {
           if (!speechLockRef.current) return false;
-          const neuralVoiceCode =
+          const streamVoice =
             activeAccentConfig.region === 'UK'
-              ? 'en_uk_001'
+              ? 'Brian'
               : activeAccentConfig.region === 'AU'
-              ? 'en_au_001'
-              : 'en_us_006';
+              ? 'Russell'
+              : 'Joanna';
           try {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 1800);
-            const res = await fetch('https://tiktok-tts.weilnet.workers.dev/api/generation', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ text: cleanText, voice: neuralVoiceCode }),
-              signal: controller.signal,
-            });
-            clearTimeout(timeoutId);
-            if (!res.ok) return false;
-            const json = await res.json();
-            if (json?.data && speechLockRef.current) {
-              const binary = atob(json.data);
-              const bytes = new Uint8Array(binary.length);
-              for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-              const mp3Url = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
-              audioCacheRef.current.set(cacheKey, mp3Url);
-              const playedMp3 = await playBlobUrl(mp3Url, 'Playing Audio', false);
-              if (playedMp3) return true;
-            }
+            const url = `https://api.streamelements.com/kappa/v2/speech?voice=${streamVoice}&text=${encodeURIComponent(cleanText)}`;
+            const playedStream = await playBlobUrl(url, 'Playing Audio', false);
+            if (playedStream) return true;
           } catch (e) {}
           return false;
         };
@@ -2532,8 +2515,32 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
               })}
             </nav>
 
+            {/* Optional API Key Box for GitHub Pages Deployment */}
+            <div className="mx-3.5 mt-auto mb-2 p-3.5 rounded-[22px] bg-[#F8F6F0] border border-[#212531]/10 space-y-2">
+              <div className="flex items-center justify-between text-[11px] font-bold text-[#212531]/75">
+                <span>Voice API Key (Optional)</span>
+                <span className="text-[10px] font-semibold text-[#A855F7]">
+                  {elevenLabsKey.trim() ? 'ElevenLabs' : geminiUserKey.trim() ? 'Gemini' : 'Auto'}
+                </span>
+              </div>
+              <input
+                type="password"
+                value={elevenLabsKey}
+                onChange={(e) => setElevenLabsKey(e.target.value)}
+                placeholder="Paste ElevenLabs API Key..."
+                className="w-full px-3 py-1.5 rounded-full bg-white border border-[#212531]/15 text-[11px] text-[#212531] placeholder-[#212531]/40 focus:outline-none focus:border-[#CA8BF6]"
+              />
+              <input
+                type="password"
+                value={geminiUserKey}
+                onChange={(e) => setGeminiUserKey(e.target.value)}
+                placeholder="Or Gemini API Key..."
+                className="w-full px-3 py-1.5 rounded-full bg-white border border-[#212531]/15 text-[11px] text-[#212531] placeholder-[#212531]/40 focus:outline-none focus:border-[#CA8BF6]"
+              />
+            </div>
+
             {/* Session Auto-Save Footer */}
-            <div className="mx-3.5 mt-auto mb-4 p-4 rounded-[26px] bg-[#F8F6F0] border border-[#212531]/10 flex items-center justify-between text-[11px] text-[#212531]/60">
+            <div className="mx-3.5 mb-4 p-4 rounded-[26px] bg-[#F8F6F0] border border-[#212531]/10 flex items-center justify-between text-[11px] text-[#212531]/60">
               <span>Progress auto-saved</span>
               <button
                 type="button"
