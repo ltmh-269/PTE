@@ -85,7 +85,6 @@
           ...filtered,
         ].slice(0, 8);
         localStorage.setItem(ACCOUNTS_INDEX_KEY, JSON.stringify(updated));
-        document.cookie = `${ACTIVE_USER_COOKIE}=${encodeURIComponent(username.trim())}; path=/; max-age=2592000; SameSite=Lax`;
       } catch (e) {}
     }
 
@@ -115,6 +114,7 @@
       const paths = {
         play: <polygon points="5 3 19 12 5 21 5 3" fill="currentColor" />,
         square: <rect x="4" y="4" width="16" height="16" rx="2" fill="currentColor" />,
+        pause: <><rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor"/></>,
         rotate: (
           <>
             <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
@@ -717,8 +717,8 @@
     // MAIN APPLICATION COMPONENT
     // ============================================================================
     function App() {
-      const initialCookieUser = useRef(getCookieActiveUser()).current;
-      const initialProfile = useRef(initialCookieUser ? loadUserProfileState(initialCookieUser) : null).current;
+      const initialCookieUser = ''; // Always show the profile chooser after refresh; saved records remain available below.
+      const initialProfile = null;
 
       // --- ACCOUNT & AUTHENTICATION STATE ---
       const [isAuthenticated, setIsAuthenticated] = useState(Boolean(initialCookieUser));
@@ -760,11 +760,13 @@
       const [voiceStatus, setVoiceStatus] = useState('Ready');
       const [isLoadingAudio, setIsLoadingAudio] = useState(false);
       const [isSpeakingAudio, setIsSpeakingAudio] = useState(false);
+      const [isPausedAudio, setIsPausedAudio] = useState(false);
       const [audioProgress, setAudioProgress] = useState(0);
       const [audioCurrentSec, setAudioCurrentSec] = useState(0);
       const [audioTotalSec, setAudioTotalSec] = useState(0);
       const [activeAudioText, setActiveAudioText] = useState('');
       const audioRef = useRef(null);
+      const audioRequestRef = useRef(null);
       const audioCacheRef = useRef(new Map());
       const speechLockRef = useRef(false);
       const audioProgressTimerRef = useRef(null);
@@ -832,8 +834,6 @@
           stage2TypeCursor,
           stage2UnlockedManual,
           videoUrls,
-          elevenLabsKey,
-          geminiUserKey,
           elevenLabsBaseUrl,
           messages,
           seenQuestionIds,
@@ -857,8 +857,6 @@
         stage2TypeCursor,
         stage2UnlockedManual,
         videoUrls,
-        elevenLabsKey,
-        geminiUserKey,
         elevenLabsBaseUrl,
         messages,
         seenQuestionIds,
@@ -872,7 +870,9 @@
         stopAllAudio();
         setStudentName(cleanName);
         setIsAuthenticated(true);
-        document.cookie = `${ACTIVE_USER_COOKIE}=${encodeURIComponent(cleanName)}; path=/; max-age=2592000; SameSite=Lax`;
+        setElevenLabsKey('');
+        setGeminiUserKey('');
+        // Profile selection is kept in localStorage, not a sticky active-user cookie.
 
         const existing = !forceFresh ? loadUserProfileState(cleanName) : null;
         if (existing) {
@@ -889,8 +889,6 @@
           setStage2TypeCursor(existing.stage2TypeCursor ?? 0);
           setStage2UnlockedManual(existing.stage2UnlockedManual ?? false);
           setVideoUrls(existing.videoUrls ?? {});
-          if (existing.elevenLabsKey) setElevenLabsKey(existing.elevenLabsKey);
-          if (existing.geminiUserKey) setGeminiUserKey(existing.geminiUserKey);
           setMessages(existing.messages ?? []);
           setSeenQuestionIds(existing.seenQuestionIds ?? []);
           setActivePractice(existing.activePractice ?? null);
@@ -919,7 +917,7 @@
 
       const handleSwitchAccount = () => {
         stopAllAudio();
-        document.cookie = `${ACTIVE_USER_COOKIE}=; path=/; max-age=0`;
+        // No persistent active-user cookie: refresh returns to the profile chooser.
         setIsAuthenticated(false);
         setLoginInputName('');
       };
@@ -967,6 +965,10 @@
 
       const stopAllAudio = () => {
         speechLockRef.current = false;
+        if (audioRequestRef.current) {
+          try { audioRequestRef.current.abort(); } catch (e) {}
+          audioRequestRef.current = null;
+        }
         clearAudioProgressTimer();
         if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
           try {
@@ -982,6 +984,7 @@
         }
         setIsLoadingAudio(false);
         setIsSpeakingAudio(false);
+        setIsPausedAudio(false);
         setAudioProgress(0);
         setAudioCurrentSec(0);
         setVoiceStatus('Ready');
@@ -1041,356 +1044,204 @@
         setActiveAudioText(text);
         setIsLoadingAudio(true);
         setIsSpeakingAudio(false);
+        setIsPausedAudio(false);
         setAudioProgress(0);
         setAudioCurrentSec(0);
 
-        // Randomly rotate across US, UK, and Australian voice profiles on every play
-        const randomProfile =
-          STUDIO_ACCENT_PROFILES[Math.floor(Math.random() * STUDIO_ACCENT_PROFILES.length)];
+        // Pick a region evenly first, then a voice within that region.
+        const region = ['US', 'UK', 'AU'][Math.floor(Math.random() * 3)];
+        const regionalProfiles = STUDIO_ACCENT_PROFILES.filter((p) => p.region === region);
+        const randomProfile = regionalProfiles[Math.floor(Math.random() * regionalProfiles.length)];
         setCurrentAccentRegion(randomProfile.region);
 
         const hasEndingBeep = /\[BEEP\]/i.test(text);
         const cleanText = text.replace(/\[BEEP\]/gi, '').trim();
         const estimatedTotal = Math.max(2, Math.round(cleanText.split(/\s+/).length * 0.42));
         setAudioTotalSec(estimatedTotal);
-
-        const cleanBaseUrl = (elevenLabsBaseUrl || 'https://api.elevenlabs.io').trim().replace(/\/+$/, '');
         const cacheKey = `${randomProfile.id}::${cleanText}`;
+        let finished = false;
 
         const finishPlayback = () => {
+          if (finished) return;
+          finished = true;
           clearAudioProgressTimer();
-          if (hasEndingBeep && speechLockRef.current) {
-            playExamBeep();
-          }
+          if (hasEndingBeep && speechLockRef.current) playExamBeep();
           speechLockRef.current = false;
           setIsLoadingAudio(false);
           setIsSpeakingAudio(false);
+          setIsPausedAudio(false);
           setAudioProgress(100);
-          setVoiceStatus('Ready');
-          setTimeout(() => {
-            setAudioProgress(0);
-            setAudioCurrentSec(0);
-          }, 800);
+          setVoiceStatus('Finished');
         };
 
         const playAudioUrl = async (url) => {
           if (!speechLockRef.current) return false;
           return new Promise((resolve) => {
-            const audio = new Audio(url);
+            const audio = new Audio();
+            audio.preload = 'auto';
+            audio.src = url;
             audioRef.current = audio;
-
             audio.onloadedmetadata = () => {
-              if (audio.duration && !isNaN(audio.duration) && audio.duration > 0) {
-                setAudioTotalSec(Math.ceil(audio.duration));
-              }
+              if (Number.isFinite(audio.duration) && audio.duration > 0) setAudioTotalSec(Math.ceil(audio.duration));
             };
-
             audio.onplaying = () => {
               if (!speechLockRef.current) return;
               setIsLoadingAudio(false);
               setIsSpeakingAudio(true);
+              setIsPausedAudio(false);
               setVoiceStatus('Playing');
               clearAudioProgressTimer();
               audioProgressTimerRef.current = setInterval(() => {
-                if (audio.duration && !isNaN(audio.duration) && audio.duration > 0) {
+                if (!speechLockRef.current || audioRef.current !== audio) return;
+                if (Number.isFinite(audio.duration) && audio.duration > 0) {
                   setAudioCurrentSec(audio.currentTime);
                   setAudioProgress(Math.min(100, Math.round((audio.currentTime / audio.duration) * 100)));
-                } else {
-                  setAudioProgress((p) => (p < 92 ? p + 7 : p));
                 }
-              }, 100);
+              }, 250);
             };
-
-            audio.onended = () => {
-              finishPlayback();
-              resolve(true);
-            };
-
-            audio.onerror = () => {
+            audio.onpause = () => {
+              if (audio.ended || !speechLockRef.current) return;
+              setIsSpeakingAudio(false);
+              setIsPausedAudio(true);
+              setVoiceStatus('Paused');
               clearAudioProgressTimer();
-              resolve(false);
             };
-
-            audio.play().catch(() => {
-              clearAudioProgressTimer();
-              resolve(false);
-            });
+            audio.onended = () => { finishPlayback(); resolve(true); };
+            audio.onerror = () => { clearAudioProgressTimer(); resolve(false); };
+            audio.play().catch(() => { clearAudioProgressTimer(); resolve(false); });
           });
         };
 
-        // 1. Check In-Memory Cache First for Instant Replay
+        // Instant replay from a small, bounded in-memory cache.
         if (audioCacheRef.current.has(cacheKey)) {
           const ok = await playAudioUrl(audioCacheRef.current.get(cacheKey));
           if (ok) return;
           audioCacheRef.current.delete(cacheKey);
         }
 
-        // 2. Direct ElevenLabs API (US / UK / AU random voice ID when key is provided)
+        // ElevenLabs is the only speech engine in this demo. Never silently downgrade
+        // to the robotic browser voice, because that makes audio quality inconsistent.
         const trimmedElevenKey = elevenLabsKey.trim();
-        if (trimmedElevenKey.length > 0) {
-          setVoiceStatus('Loading...');
+        if (!trimmedElevenKey) {
+          speechLockRef.current = false;
+          setIsLoadingAudio(false);
+          setIsSpeakingAudio(false);
+          setIsPausedAudio(false);
+          setVoiceStatus('Add ElevenLabs API key');
+          return;
+        }
+
+        if (speechLockRef.current) {
+          setVoiceStatus('Connecting to ElevenLabs…');
+          const controller = new AbortController();
+          audioRequestRef.current = controller;
+          const timeoutId = setTimeout(() => controller.abort(), 20000);
           try {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 3000);
-            const res = await fetch(`${cleanBaseUrl}/v1/text-to-speech/${randomProfile.elevenId}`, {
+            const base = (elevenLabsBaseUrl || 'https://api.elevenlabs.io').trim().replace(/\/+$/, '');
+            const res = await fetch(`${base}/v1/text-to-speech/${randomProfile.elevenId}?output_format=mp3_44100_128`, {
               method: 'POST',
-              headers: {
-                'xi-api-key': trimmedElevenKey,
-                'Content-Type': 'application/json',
-                Accept: 'audio/mpeg',
-              },
+              headers: { 'xi-api-key': trimmedElevenKey, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
               body: JSON.stringify({
                 text: cleanText,
                 model_id: 'eleven_turbo_v2_5',
-                voice_settings: { stability: 0.48, similarity_boost: 0.8 },
+                voice_settings: { stability: 0.42, similarity_boost: 0.78, style: 0.18, use_speaker_boost: true },
               }),
               signal: controller.signal,
             });
             clearTimeout(timeoutId);
-            if (res.ok && speechLockRef.current) {
-              const rawBlob = await res.blob();
-              const url = URL.createObjectURL(new Blob([rawBlob], { type: 'audio/mpeg' }));
-              audioCacheRef.current.set(cacheKey, url);
-              const ok = await playAudioUrl(url);
-              if (ok) return;
+            if (audioRequestRef.current === controller) audioRequestRef.current = null;
+            if (!res.ok) {
+              let detail = '';
+              try { detail = (await res.json())?.detail?.message || ''; } catch (e) {}
+              throw new Error(detail || `ElevenLabs returned ${res.status}`);
             }
-          } catch (e) {}
-        }
-
-        // 3. Gemini Native Neural TTS (when preview injects key or user enters Gemini key)
-        const userGemKey = geminiUserKey.trim();
-        const isPreviewHost =
-          typeof window !== 'undefined' &&
-          !/github\.io|netlify\.app|vercel\.app/i.test(window.location.hostname) &&
-          window.location.protocol !== 'file:';
-
-        if ((userGemKey.length > 0 || isPreviewHost) && speechLockRef.current) {
-          setVoiceStatus('Loading...');
-          try {
-            const ttsUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${userGemKey}`;
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 1100);
-            const res = await fetch(ttsUrl, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [
-                  {
-                    parts: [{ text: `Speak naturally using a ${randomProfile.styleHint} accent: ${cleanText}` }],
-                  },
-                ],
-                generationConfig: {
-                  responseModalities: ['AUDIO'],
-                  speechConfig: {
-                    voiceConfig: { prebuiltVoiceConfig: { voiceName: randomProfile.geminiVoice } },
-                  },
-                },
-              }),
-              signal: controller.signal,
-            });
-            clearTimeout(timeoutId);
-            if (res.ok && speechLockRef.current) {
-              const data = await res.json();
-              const inlineData = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
-              if (inlineData?.data) {
-                const wavUrl = pcmToWavUrl(inlineData.data, 24000);
-                audioCacheRef.current.set(cacheKey, wavUrl);
-                const ok = await playAudioUrl(wavUrl);
-                if (ok) return;
-              }
-            }
-          } catch (e) {}
-        }
-
-        // 3B. Multi-Accent Cloud Neural Voice (US / UK / AU) for GitHub Pages when no API key is injected
-        if (speechLockRef.current) {
-          setVoiceStatus('Loading...');
-          try {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 1800);
-            const cloudRes = await fetch('https://gesserit.com/api/tiktok-tts', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                text: cleanText,
-                voice: randomProfile.neuralCode,
-              }),
-              signal: controller.signal,
-            });
-            clearTimeout(timeoutId);
-            if (cloudRes.ok && speechLockRef.current) {
-              const cloudData = await cloudRes.json();
-              if (cloudData?.data) {
-                const mp3Url = `data:audio/mpeg;base64,${cloudData.data}`;
-                audioCacheRef.current.set(cacheKey, mp3Url);
-                const ok = await playAudioUrl(mp3Url);
-                if (ok) return;
-              }
-            }
-          } catch (e) {}
-        }
-
-        // 4. Instant Multi-Accent Regional Browser Neural Voice (en-US / en-GB / en-AU)
-        if (typeof window !== 'undefined' && 'speechSynthesis' in window && speechLockRef.current) {
-          try {
-            window.speechSynthesis.cancel();
-            await new Promise((r) => setTimeout(r, 15));
+            const blob = await res.blob();
             if (!speechLockRef.current) return;
-
-            let voices = window.speechSynthesis.getVoices();
-            if (!voices || voices.length === 0) {
-              await new Promise((resolve) => {
-                const done = () => resolve();
-                window.speechSynthesis.onvoiceschanged = done;
-                setTimeout(done, 150);
-              });
-              voices = window.speechSynthesis.getVoices();
+            const url = URL.createObjectURL(blob);
+            audioCacheRef.current.set(cacheKey, url);
+            while (audioCacheRef.current.size > 10) {
+              const oldestKey = audioCacheRef.current.keys().next().value;
+              const oldUrl = audioCacheRef.current.get(oldestKey);
+              if (oldUrl && oldUrl.startsWith('blob:')) URL.revokeObjectURL(oldUrl);
+              audioCacheRef.current.delete(oldestKey);
             }
-
-            const utter = new SpeechSynthesisUtterance(cleanText);
-            let preferred = null;
-            if (randomProfile.region === 'UK') {
-              preferred =
-                voices.find((v) => /Libby|Sonia|Ryan|Google UK English|Daniel|Serena/i.test(v.name)) ||
-                voices.find((v) => v.lang === 'en-GB');
-            } else if (randomProfile.region === 'AU') {
-              preferred =
-                voices.find((v) => /Natasha|William|Karen|Lee|Catherine/i.test(v.name)) ||
-                voices.find((v) => v.lang === 'en-AU');
-            } else {
-              preferred =
-                voices.find((v) => /Aria|Jenny|Guy|Google US English|Samantha|Ava/i.test(v.name)) ||
-                voices.find((v) => v.lang === 'en-US');
-            }
-            if (!preferred) {
-              preferred =
-                voices.find((v) => /Natural|Neural|Premium|Google|Microsoft/i.test(v.name) && v.lang.startsWith('en')) ||
-                voices.find((v) => v.lang.startsWith('en'));
-            }
-            if (preferred) utter.voice = preferred;
-            utter.lang = randomProfile.lang;
-            utter.rate = 0.96;
-            utter.pitch = 1.0;
-
-            utter.onstart = () => {
-              if (!speechLockRef.current) return;
-              setIsLoadingAudio(false);
-              setIsSpeakingAudio(true);
-              setVoiceStatus('Playing');
-              const estMs = estimatedTotal * 1000;
-              const startedAt = Date.now();
-              clearAudioProgressTimer();
-              audioProgressTimerRef.current = setInterval(() => {
-                const elapsed = (Date.now() - startedAt) / 1000;
-                setAudioCurrentSec(Math.min(estimatedTotal, elapsed));
-                setAudioProgress(Math.min(96, Math.round(((Date.now() - startedAt) / estMs) * 100)));
-              }, 100);
-            };
-
-            utter.onend = () => finishPlayback();
-            utter.onerror = () => finishPlayback();
-
-            window.speechSynthesis.resume();
-            window.speechSynthesis.speak(utter);
+            const ok = await playAudioUrl(url);
+            if (ok) return;
+            throw new Error('Generated audio could not be played. Please try again.');
+          } catch (err) {
+            clearTimeout(timeoutId);
+            if (audioRequestRef.current === controller) audioRequestRef.current = null;
+            if (!speechLockRef.current) return;
+            console.warn('ElevenLabs playback failed:', err);
+            speechLockRef.current = false;
+            setIsLoadingAudio(false);
+            setIsSpeakingAudio(false);
+            setIsPausedAudio(false);
+            setAudioProgress(0);
+            setVoiceStatus(err.name === 'AbortError' ? 'ElevenLabs timed out. Try again.' : (err.message || 'ElevenLabs unavailable'));
             return;
-          } catch (e) {}
+          }
         }
+      };
 
-        finishPlayback();
+      const toggleAudioPlayback = () => {
+        const audio = audioRef.current;
+        if (audio) {
+          if (audio.paused) audio.play().catch(() => setVoiceStatus('Tap play to resume'));
+          else audio.pause();
+          return;
+        }
+        // Playback is handled by the ElevenLabs audio element only.
+      };
+
+      const seekAudio = (value) => {
+        const audio = audioRef.current;
+        if (!audio || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+        audio.currentTime = (Number(value) / 100) * audio.duration;
+        setAudioCurrentSec(audio.currentTime);
+        setAudioProgress(Number(value));
       };
 
       // ============================================================================
       // NATURAL STUDIO AUDIO PLAYER BAR UI COMPONENT
       // ============================================================================
       const AudioPlayerBar = ({ text, title = 'Official Exam Audio', subtitle = '', compact = false }) => {
-        const isThisClipActive = activeAudioText === text && (isLoadingAudio || isSpeakingAudio);
+        const isThisClipActive = activeAudioText === text && (isLoadingAudio || isSpeakingAudio || isPausedAudio);
         const pct = isThisClipActive ? audioProgress : 0;
         const curSec = isThisClipActive ? audioCurrentSec : 0;
-        const totSec = isThisClipActive
-          ? audioTotalSec
-          : Math.max(2, Math.round(text.replace(/\[BEEP\]/gi, '').trim().split(/\s+/).length * 0.42));
-
+        const totSec = isThisClipActive ? audioTotalSec : Math.max(2, Math.round(text.replace(/\[BEEP\]/gi, '').trim().split(/\s+/).length * 0.42));
+        const canSeek = isThisClipActive && !!audioRef.current && Number.isFinite(audioRef.current.duration);
         return (
-          <div className="p-4 rounded-[24px] bg-white border border-[#212531]/15 shadow-xs space-y-2.5">
-            <div className="flex items-center gap-3.5">
-              {/* Circular Play / Stop Button */}
-              <button
-                type="button"
-                onClick={() => (isThisClipActive ? stopAllAudio() : playNaturalVoice(text))}
-                className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 transition-all cursor-pointer shadow-xs ${
-                  isThisClipActive
-                    ? 'bg-[#CA8BF6] text-[#212531]'
-                    : 'bg-[#212531] text-[#CA8BF6] hover:bg-[#212531]/90'
-                }`}
-                title={isThisClipActive ? 'Stop Audio' : 'Play Audio'}
-              >
-                <Icon
-                  name={isThisClipActive ? 'square' : 'play'}
-                  className={`w-4 h-4 ${!isThisClipActive ? 'ml-0.5' : ''}`}
-                />
+          <div className={`p-4 rounded-[22px] bg-white border border-[#212531]/12 shadow-sm ${compact ? 'space-y-2' : 'space-y-3'}`}>
+            <div className="flex items-center gap-3">
+              <button type="button" aria-label={isThisClipActive && isSpeakingAudio ? 'Pause audio' : 'Play audio'}
+                onClick={() => isThisClipActive ? toggleAudioPlayback() : playNaturalVoice(text)}
+                className="w-11 h-11 rounded-full flex items-center justify-center shrink-0 bg-[#212531] text-[#CA8BF6] hover:bg-[#34394a] transition-colors">
+                <Icon name={isThisClipActive && isSpeakingAudio ? 'pause' : 'play'} className="w-4 h-4" />
               </button>
-
-              {/* Track Title, Waveform Bars & Scrubber */}
-              <div className="flex-1 min-w-0 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-xs font-bold text-[#212531] truncate">{title}</span>
-                    {subtitle && (
-                      <span className="hidden sm:inline-block px-2 py-0.5 rounded-full bg-[#F8F6F0] text-[10px] font-semibold text-[#212531]/65">
-                        {subtitle}
-                      </span>
-                    )}
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#212531] truncate">{title}</p>
+                    {subtitle && <p className="text-[10px] text-[#212531]/55 truncate">{subtitle}</p>}
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {isThisClipActive && (
-                      <span className="px-2 py-0.5 rounded-full bg-[#CA8BF6]/25 text-[#212531] text-[10px] font-bold">
-                        {currentAccentRegion}
-                      </span>
-                    )}
-                    <span className="text-[11px] font-mono font-semibold text-[#212531]/65">
-                      {isThisClipActive && isLoadingAudio
-                        ? 'Loading...'
-                        : `${formatAudioTime(curSec)} / ${formatAudioTime(totSec)}`}
-                    </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {isThisClipActive && <span className="px-2 py-0.5 rounded-full bg-[#CA8BF6]/25 text-[10px] font-bold">{currentAccentRegion}</span>}
+                    <span className="text-[10px] tabular-nums font-mono text-[#212531]/60">{isLoadingAudio ? 'Loading…' : `${formatAudioTime(curSec)} / ${formatAudioTime(totSec)}`}</span>
                   </div>
                 </div>
-
-                {/* Progress Track with Scrubber Thumb */}
-                <div className="relative h-2 rounded-full bg-[#212531]/10 overflow-visible flex items-center">
-                  <div
-                    className={`h-full rounded-full transition-all duration-150 ${
-                      isThisClipActive && isLoadingAudio
-                        ? 'bg-amber-400 w-1/3 animate-pulse'
-                        : 'bg-[#CA8BF6]'
-                    }`}
-                    style={isThisClipActive && isLoadingAudio ? undefined : { width: `${pct}%` }}
-                  />
-                  {isThisClipActive && !isLoadingAudio && (
-                    <span
-                      className="w-3.5 h-3.5 rounded-full bg-[#212531] border-2 border-[#CA8BF6] shadow-xs -ml-1.5 transition-all duration-150"
-                      style={{ left: `${pct}%` }}
-                    />
-                  )}
-                </div>
+                <input aria-label="Audio position" type="range" min="0" max="100" step="0.1" value={pct}
+                  disabled={!canSeek} onChange={(e) => seekAudio(e.target.value)}
+                  className="w-full h-1.5 accent-[#A855F7] cursor-pointer disabled:cursor-default disabled:opacity-70" />
               </div>
-
-              {/* Animated Equalizer Bars */}
-              <div className="hidden sm:flex items-end gap-0.5 h-5 px-1 shrink-0" aria-hidden="true">
-                {[0.5, 1, 0.7, 0.9, 0.4].map((h, idx) => (
-                  <span
-                    key={idx}
-                    className={`w-1 rounded-full transition-all duration-200 ${
-                      isThisClipActive && isSpeakingAudio
-                        ? 'bg-[#A855F7] animate-pulse'
-                        : 'bg-[#212531]/15'
-                    }`}
-                    style={{
-                      height: isThisClipActive && isSpeakingAudio ? `${Math.round(h * 18)}px` : '6px',
-                      animationDelay: `${idx * 110}ms`,
-                    }}
-                  />
-                ))}
-              </div>
+              {isThisClipActive && <button type="button" aria-label="Stop audio" onClick={stopAllAudio}
+                className="w-8 h-8 rounded-full text-[#212531]/55 hover:bg-[#F8F6F0] flex items-center justify-center shrink-0">
+                <Icon name="square" className="w-3.5 h-3.5" />
+              </button>}
+            </div>
+            <div className="flex items-center justify-between text-[10px] text-[#212531]/45">
+              <span>{isLoadingAudio ? 'Preparing voice…' : isPausedAudio ? 'Paused' : isSpeakingAudio ? 'Now playing' : 'Ready to play'}</span>
+              <span>{canSeek ? 'Drag the bar to seek' : 'Seeking available with generated audio'}</span>
             </div>
           </div>
         );
@@ -2072,7 +1923,7 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
                   Sign in to your PTE Studio
                 </h1>
                 <p className="text-sm text-[#212531]/65">
-                  Each student name keeps its own diagnostic score, lessons, and practice history—or start a fresh guest session anytime.
+                  Choose a saved profile on this device, or start fresh. Refreshing returns here so you can switch profiles without losing saved progress.
                 </p>
               </div>
 
@@ -2117,7 +1968,7 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
                 {savedAccounts.length > 0 && (
                   <div className="pt-4 border-t border-[#212531]/10 space-y-2.5">
                     <p className="text-xs font-bold uppercase tracking-wider text-[#212531]/55">
-                      Saved Student Profiles on This Device
+                      Saved Student Profiles on This Browser
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       {savedAccounts.map((acc) => (
@@ -2506,9 +2357,9 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
             {/* Optional API Key Box for GitHub Pages Deployment */}
             <div className="mx-3.5 mt-auto mb-2 p-3.5 rounded-[22px] bg-[#F8F6F0] border border-[#212531]/10 space-y-2">
               <div className="flex items-center justify-between text-[11px] font-bold text-[#212531]/75">
-                <span>Voice API Key (Optional)</span>
+                <span>Voice API Key (This Browser Only)</span>
                 <span className="text-[10px] font-semibold text-[#A855F7]">
-                  {elevenLabsKey.trim() ? 'ElevenLabs' : geminiUserKey.trim() ? 'Gemini' : 'Auto'}
+                  {elevenLabsKey.trim() ? 'ElevenLabs' : 'Key required'}
                 </span>
               </div>
               <input
@@ -2518,6 +2369,7 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
                 placeholder="Paste ElevenLabs API key..."
                 className="w-full px-3 py-1.5 rounded-full bg-white border border-[#212531]/15 text-[11px] text-[#212531] placeholder-[#212531]/40 focus:outline-none focus:border-[#CA8BF6]"
               />
+              <p className="text-[10px] leading-relaxed text-[#212531]/50">Demo mode: the key is sent directly from this browser and can be inspected by anyone with access to this page. Use a temporary, restricted key only. Do not use this setup for a public launch.</p>
             </div>
 
             {/* Session Auto-Save & Switch User Footer */}
