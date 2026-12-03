@@ -1044,7 +1044,7 @@
         setAudioProgress(0);
         setAudioCurrentSec(0);
 
-        // Pick a random US, UK, or Australia voice profile for authentic PTE multi-accent exposure
+        // Randomly rotate across US, UK, and Australian voice profiles on every play
         const randomProfile =
           STUDIO_ACCENT_PROFILES[Math.floor(Math.random() * STUDIO_ACCENT_PROFILES.length)];
         setCurrentAccentRegion(randomProfile.region);
@@ -1118,7 +1118,7 @@
           });
         };
 
-        // 1. Check In-Memory Cache First (0ms Instant Replay)
+        // 1. Check In-Memory Cache First for Instant Replay
         if (audioCacheRef.current.has(cacheKey)) {
           const ok = await playAudioUrl(audioCacheRef.current.get(cacheKey));
           if (ok) return;
@@ -1131,7 +1131,7 @@
           setVoiceStatus('Loading...');
           try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 3500);
+            const timeoutId = setTimeout(() => controller.abort(), 3000);
             const res = await fetch(`${cleanBaseUrl}/v1/text-to-speech/${randomProfile.elevenId}`, {
               method: 'POST',
               headers: {
@@ -1169,7 +1169,7 @@
           try {
             const ttsUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${userGemKey}`;
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 1400);
+            const timeoutId = setTimeout(() => controller.abort(), 1100);
             const res = await fetch(ttsUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -1202,36 +1202,11 @@
           } catch (e) {}
         }
 
-        // 4. Keyless Public Neural Cloud TTS (US / UK / AU neural voices for GitHub Pages)
-        if (speechLockRef.current) {
-          setVoiceStatus('Loading...');
-          try {
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 1600);
-            const res = await fetch('https://gesserit.com/api/tiktok-tts', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ text: cleanText, voice: randomProfile.neuralCode }),
-              signal: controller.signal,
-            });
-            clearTimeout(timeoutId);
-            if (res.ok && speechLockRef.current) {
-              const data = await res.json();
-              if (data?.base64) {
-                const url = `data:audio/mp3;base64,${data.base64}`;
-                audioCacheRef.current.set(cacheKey, url);
-                const ok = await playAudioUrl(url);
-                if (ok) return;
-              }
-            }
-          } catch (e) {}
-        }
-
-        // 5. Instant Multi-Accent Regional Browser Neural Voice Fallback (en-US / en-GB / en-AU)
+        // 4. Instant Multi-Accent Regional Browser Neural Voice (en-US / en-GB / en-AU)
         if (typeof window !== 'undefined' && 'speechSynthesis' in window && speechLockRef.current) {
           try {
             window.speechSynthesis.cancel();
-            await new Promise((r) => setTimeout(r, 20));
+            await new Promise((r) => setTimeout(r, 15));
             if (!speechLockRef.current) return;
 
             let voices = window.speechSynthesis.getVoices();
@@ -1239,7 +1214,7 @@
               await new Promise((resolve) => {
                 const done = () => resolve();
                 window.speechSynthesis.onvoiceschanged = done;
-                setTimeout(done, 200);
+                setTimeout(done, 150);
               });
               voices = window.speechSynthesis.getVoices();
             }
