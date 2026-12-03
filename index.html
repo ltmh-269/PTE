@@ -1506,9 +1506,10 @@ Keep answers concise, helpful, encouraging, and strictly relevant to PTE Academi
           }
           try {
             const apiKey = '';
+            // When hosted externally on GitHub Pages without an injected Gemini key, skip the unauthenticated network call immediately
+            if (!apiKey) return false;
             const ttsUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`;
             const controller = new AbortController();
-            // Ultra-fast 600ms cutoff so GitHub Pages / offline environments never stall
             const timeoutId = setTimeout(() => controller.abort(), 600);
             const res = await fetch(ttsUrl, {
               method: 'POST',
@@ -1557,13 +1558,13 @@ Keep answers concise, helpful, encouraging, and strictly relevant to PTE Academi
         const cleanBaseUrl = (elevenLabsBaseUrl || 'https://api.elevenlabs.io').trim().replace(/\/+$/, '');
         const cacheKey = `${cleanBaseUrl}::${trimmedVoiceId}::${activeAccentConfig.id}::${cleanText}`;
 
-        // Pre-warm next question audio in background when available
+        // Pre-warm next question audio in background only when an API key is configured
         const prefetchAudioClip = (upcomingText) => {
-          if (!upcomingText) return;
+          const apiKey = '';
+          if (!upcomingText || !apiKey) return;
           const cleanUpcoming = upcomingText.replace(/\[BEEP\]/gi, '').trim();
           const upcomingCacheKey = `${cleanBaseUrl}::${trimmedVoiceId}::${activeAccentConfig.id}::${cleanUpcoming}`;
           if (audioCacheRef.current.has(upcomingCacheKey)) return;
-          const apiKey = '';
           fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
