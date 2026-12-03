@@ -68,6 +68,7 @@
           stage2TypeCursor: stateObj.stage2TypeCursor,
           stage2UnlockedManual: stateObj.stage2UnlockedManual,
           seenQuestionIds: stateObj.seenQuestionIds,
+          accentProfile: stateObj.accentProfile,
         });
         document.cookie = `${COOKIE_NAME}=${encodeURIComponent(compact)}; path=/; max-age=2592000; SameSite=Lax`;
       } catch (e) {}
@@ -810,15 +811,21 @@
       const [elevenLabsBaseUrl, setElevenLabsBaseUrl] = useState(
         saved?.elevenLabsBaseUrl ?? 'https://api.elevenlabs.io'
       );
+      const [accentProfile, setAccentProfile] = useState(saved?.accentProfile ?? 'US_AOEDE');
       const [voiceStatus, setVoiceStatus] = useState(
-        saved?.elevenLabsKey ? 'ElevenLabs Key Ready' : 'Local Natural Voice Ready'
+        saved?.elevenLabsKey ? 'ElevenLabs Key Ready' : 'US / UK / AU Neural Voice Ready'
       );
+      const [isLoadingAudio, setIsLoadingAudio] = useState(false);
       const [isSpeakingAudio, setIsSpeakingAudio] = useState(false);
       const [audioProgress, setAudioProgress] = useState(0);
       const audioRef = useRef(null);
       const speechLockRef = useRef(false);
       const progressTimerRef = useRef(null);
-
+      const audioCacheRef = useRef(new Map());
+      const latestFlowRef = useRef(null);
+      const latestEvalRef = useRef(null);
+      const didInitialMountRef = useRef(false);
+      const pendingQuestionJumpRef = useRef(false);
       const clearAudioProgressTimer = () => {
         if (progressTimerRef.current) {
           clearInterval(progressTimerRef.current);
@@ -856,6 +863,7 @@
           } catch (e) {}
           audioRef.current = null;
         }
+        setIsLoadingAudio(false);
         setIsSpeakingAudio(false);
         setAudioProgress(0);
       };
@@ -866,6 +874,7 @@
       const [isChatLoading, setIsChatLoading] = useState(false);
       const [seenQuestionIds, setSeenQuestionIds] = useState(saved?.seenQuestionIds ?? []);
       const [activePractice, setActivePractice] = useState(saved?.activePractice ?? null);
+      const [practiceLaunchTick, setPracticeLaunchTick] = useState(0);
       const [prepCountdown, setPrepCountdown] = useState(saved?.activePractice ? 0 : 5);
       const [elapsedSeconds, setElapsedSeconds] = useState(saved?.elapsedSeconds ?? 0);
       const [practiceHistory, setPracticeHistory] = useState(saved?.practiceHistory ?? []);
@@ -955,6 +964,27 @@
         return () => stopAllAudio();
       }, []);
 
+      // Automatically jump to newly added study flow steps or newly launched practice items
+      useEffect(() => {
+        if (!onboarded || activeTab !== 'chat') return;
+        if (!didInitialMountRef.current) {
+          didInitialMountRef.current = true;
+          return;
+        }
+        const hasNewEval = messages.some((m) => m.sender === 'practice_record');
+        const scrollTimer = setTimeout(() => {
+          if (pendingQuestionJumpRef.current && latestFlowRef.current) {
+            pendingQuestionJumpRef.current = false;
+            latestFlowRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          } else if (hasNewEval && latestEvalRef.current) {
+            latestEvalRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          } else if (latestFlowRef.current) {
+            latestFlowRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+        }, 90);
+        return () => clearTimeout(scrollTimer);
+      }, [onboarded, activeTab, messages.length, activePractice?.question?.id, practiceLaunchTick]);
+
       const startRecording = async () => {
         stopAllAudio();
         setRecordingSeconds(0);
@@ -1028,6 +1058,94 @@
           mediaRecorderRef.current.stop();
         }
         setRecordingStatus('recorded');
+      };
+
+      const handleSendChat = async (e) => {
+        e.preventDefault();
+        const trimmed = chatInput.trim();
+        if (!trimmed || isChatLoading) return;
+        setChatInput('');
+
+        const userMsg = { id: `u-${Date.now()}`, sender: 'user', text: trimmed };
+        setMessages((prev) => [...prev, userMsg]);
+        setIsChatLoading(true);
+
+        const systemPrompt = `You are the PTE Studio AI Coach helping ${studentName} prepare for the PTE Academic exam.
+Student Profile:
+- Current Baseline / Predicted Score: ${predictedExamScore}/90
+- Target Band: ${goalObj.label} (${goalObj.range})
+- Exam Date: ${testDate} (${daysUntilExam} days remaining)
+- Current Curriculum Stage: Stage ${currentStage} (${currentStage === 1 ? 'Days 1-2 Exam Overview & Foundational Practice' : 'Full 22-Task Mastery'})
+
+Official PTE Pacing Rules:
+- Read Aloud: 30-40s prep and 30-40s speak depending on text length.
+- Repeat Sentence: Start immediately after audio, max 15s.
+- Describe Image: 25s prep, 40s speak.
+- Retell Lecture: 10s prep after audio, 40s speak.
+- Answer Short Question: Almost no prep, max 10s.
+- Summarize Group Discussion: 10s prep, up to 2 minutes (120s) speak.
+- Respond to a Situation: 10s prep, 40s speak.
+- Summarize Written Text: 10 minutes (finish 2 mins early to check single-sentence 5-75 word rule).
+- Write Essay: 20 minutes (200-300 words, finish 2 mins early to proofread).
+- Reading FIB Dropdown: 2 to 2.5 minutes per item.
+- Reading MCQ Multiple: 30s to 1 minute max.
+- Reorder Paragraphs: 1.5 to 2 minutes max.
+- Reading FIB Drag & Drop: 1.5 to 2 minutes per item.
+- Reading MCQ Single: Final task (~1 minute).
+- Listening HCS / MCQ Single / SMW / HIW: Choose immediately after audio stops.
+- Listening FIB: ~30s checking spelling after recording stops.
+- Write From Dictation: ~1 to 1.5 minutes per item depending on remaining time.
+
+Keep answers concise, helpful, encouraging, and strictly relevant to PTE Academic preparation and this student's study flow.`;
+
+        const apiKey = '';
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+
+        const callGeminiWithRetry = async (retries = 2, delay = 800) => {
+          for (let attempt = 0; attempt <= retries; attempt++) {
+            try {
+              const response = await fetch(apiUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  contents: [{ parts: [{ text: trimmed }] }],
+                  systemInstruction: { parts: [{ text: systemPrompt }] },
+                }),
+              });
+              if (!response.ok) throw new Error(`HTTP ${response.status}`);
+              const data = await response.json();
+              return data?.candidates?.[0]?.content?.parts?.[0]?.text;
+            } catch (err) {
+              if (attempt === retries) throw err;
+              await new Promise((res) => setTimeout(res, delay * Math.pow(2, attempt)));
+            }
+          }
+        };
+
+        try {
+          const replyText = await callGeminiWithRetry();
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `a-${Date.now()}`,
+              sender: 'ai',
+              text:
+                replyText ||
+                `I'm focused on your ${goalObj.label} (${goalObj.range}) goal. Complete your current lesson or practice step above to keep moving through your study path!`,
+            },
+          ]);
+        } catch (err) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `a-${Date.now()}`,
+              sender: 'ai',
+              text: `Stay on track toward your ${goalObj.label} (${goalObj.range}) target! Focus on your current lesson or timed question above, and remember to keep strict pacing across Reading and Listening.`,
+            },
+          ]);
+        } finally {
+          setIsChatLoading(false);
+        }
       };
 
       const handleCalculateDiagnostic = () => {
@@ -1136,20 +1254,89 @@
         } catch (e) {}
       };
 
+      const synthCleanupRef = useRef(null);
+
+      const ACCENT_PROFILES = {
+        US_AOEDE: {
+          id: 'US_AOEDE',
+          label: 'US • Aoede',
+          region: 'US',
+          lang: 'en-US',
+          geminiVoice: 'Aoede',
+          styleHint: 'clear American English',
+          voiceRegex: /Google US English|Aria|Jenny|Guy|Siri Female|Siri Male|Samantha|Alex|Natural|Neural/i,
+        },
+        UK_CHARON: {
+          id: 'UK_CHARON',
+          label: 'UK • Charon',
+          region: 'UK',
+          lang: 'en-GB',
+          geminiVoice: 'Charon',
+          styleHint: 'authentic British English (RP)',
+          voiceRegex: /Google UK English|Libby|Ryan|Sonia|Oliver|Daniel|Arthur|UK|British|en-GB/i,
+        },
+        AU_FENRIR: {
+          id: 'AU_FENRIR',
+          label: 'AU • Fenrir',
+          region: 'AU',
+          lang: 'en-AU',
+          geminiVoice: 'Fenrir',
+          styleHint: 'natural Australian English',
+          voiceRegex: /Google AU|Natasha|William|Freya|Gordon|Australian|en-AU/i,
+        },
+        US_PUCK: {
+          id: 'US_PUCK',
+          label: 'US • Puck',
+          region: 'US',
+          lang: 'en-US',
+          geminiVoice: 'Puck',
+          styleHint: 'conversational American English',
+          voiceRegex: /Guy|Christopher|Eric|Steffan|Google US English|Natural|Neural/i,
+        },
+        UK_KORE: {
+          id: 'UK_KORE',
+          label: 'UK • Kore',
+          region: 'UK',
+          lang: 'en-GB',
+          geminiVoice: 'Kore',
+          styleHint: 'crisp British English',
+          voiceRegex: /Sonia|Maisie|Google UK English Female|British|en-GB/i,
+        },
+      };
+
+      const activeAccentConfig = ACCENT_PROFILES[accentProfile] || ACCENT_PROFILES.US_AOEDE;
+
       const playNaturalVoice = async (text, isVerificationTest = false) => {
         if (!text) return;
         stopAllAudio();
+        if (synthCleanupRef.current) {
+          synthCleanupRef.current();
+          synthCleanupRef.current = null;
+        }
+
         speechLockRef.current = true;
-        setIsSpeakingAudio(true);
+        setIsLoadingAudio(true);
+        setIsSpeakingAudio(false);
 
         const hasEndingBeep = /\[BEEP\]/i.test(text);
         const cleanText = text.replace(/\[BEEP\]/gi, '').trim();
-        const estimatedSec = Math.max(2.2, cleanText.split(/\s+/).filter(Boolean).length * 0.42);
-        startAudioProgressBar(estimatedSec);
+        const estimatedSec = Math.max(2.2, cleanText.split(/\s+/).filter(Boolean).length * 0.36);
 
+        let playbackStarted = false;
+        const markPlaybackActive = (durationSec = estimatedSec) => {
+          if (!speechLockRef.current) return;
+          playbackStarted = true;
+          setIsLoadingAudio(false);
+          setIsSpeakingAudio(true);
+          startAudioProgressBar(durationSec);
+        };
+
+        let completedOnce = false;
         const finishPlayback = () => {
+          if (completedOnce) return;
+          completedOnce = true;
           clearAudioProgressTimer();
-          if (speechLockRef.current) {
+          if (speechLockRef.current && playbackStarted) {
             setAudioProgress(100);
             if (hasEndingBeep) {
               playExamBeep();
@@ -1158,28 +1345,231 @@
           setTimeout(() => {
             if (!speechLockRef.current) return;
             speechLockRef.current = false;
+            setIsLoadingAudio(false);
             setIsSpeakingAudio(false);
             setAudioProgress(0);
-          }, 260);
+          }, 220);
         };
 
-        // 1. Optional ElevenLabs API if user enters a key
+        const playBlobUrl = async (url, statusLabel, revokeAfter = false) => {
+          if (!speechLockRef.current) return false;
+          try {
+            const audio = new Audio(url);
+            audio.preload = 'auto';
+            audioRef.current = audio;
+
+            audio.onloadedmetadata = () => {
+              if (playbackStarted && Number.isFinite(audio.duration) && audio.duration > 0) {
+                startAudioProgressBar(audio.duration);
+              }
+            };
+            audio.onplaying = () => {
+              setVoiceStatus(statusLabel);
+              const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : estimatedSec;
+              markPlaybackActive(dur);
+            };
+            audio.onended = () => {
+              if (revokeAfter) {
+                try {
+                  URL.revokeObjectURL(url);
+                } catch (e) {}
+              }
+              finishPlayback();
+            };
+            audio.onerror = () => {
+              if (revokeAfter) {
+                try {
+                  URL.revokeObjectURL(url);
+                } catch (e) {}
+              }
+              finishPlayback();
+            };
+
+            await audio.play();
+            setVoiceStatus(statusLabel);
+            const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : estimatedSec;
+            markPlaybackActive(dur);
+            return true;
+          } catch (playErr) {
+            return false;
+          }
+        };
+
+        const playNaturalBrowserSpeech = () => {
+          if (!speechLockRef.current) {
+            finishPlayback();
+            return;
+          }
+          if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+            try {
+              window.speechSynthesis.cancel();
+              const utter = new SpeechSynthesisUtterance(cleanText);
+              const regionPrefix = activeAccentConfig.lang.split('-')[0];
+              const pickVoice = () => {
+                const voices = window.speechSynthesis.getVoices() || [];
+                const regionalVoices = voices.filter(
+                  (v) =>
+                    v.lang.toLowerCase() === activeAccentConfig.lang.toLowerCase() ||
+                    v.lang.toLowerCase().startsWith(activeAccentConfig.lang.toLowerCase())
+                );
+                const preferred =
+                  regionalVoices.find((v) => activeAccentConfig.voiceRegex.test(v.name)) ||
+                  regionalVoices.find((v) => /Google|Natural|Neural|Premium|Enhanced|Online/i.test(v.name)) ||
+                  regionalVoices[0] ||
+                  voices.find((v) => activeAccentConfig.voiceRegex.test(v.name)) ||
+                  voices.find((v) => v.lang.toLowerCase().startsWith(regionPrefix)) ||
+                  voices.find((v) => v.lang.startsWith('en'));
+                if (preferred) {
+                  utter.voice = preferred;
+                  utter.lang = preferred.lang || activeAccentConfig.lang;
+                } else {
+                  utter.lang = activeAccentConfig.lang;
+                }
+              };
+              pickVoice();
+              if (window.speechSynthesis.onvoiceschanged !== undefined) {
+                window.speechSynthesis.onvoiceschanged = pickVoice;
+              }
+              utter.rate = 0.96;
+              utter.pitch = activeAccentConfig.region === 'UK' ? 1.03 : activeAccentConfig.region === 'AU' ? 1.01 : 1.0;
+
+              const safetyMs = Math.max(3500, Math.round(estimatedSec * 1250));
+              const safetyTimer = setTimeout(() => {
+                finishPlayback();
+              }, safetyMs);
+
+              utter.onstart = () => {
+                setVoiceStatus(`${activeAccentConfig.label} • Playing`);
+                markPlaybackActive(estimatedSec);
+              };
+              utter.onend = () => {
+                clearTimeout(safetyTimer);
+                finishPlayback();
+              };
+              utter.onerror = () => {
+                clearTimeout(safetyTimer);
+                finishPlayback();
+              };
+
+              window.speechSynthesis.speak(utter);
+              setTimeout(() => {
+                if (speechLockRef.current && !playbackStarted) {
+                  setVoiceStatus(`${activeAccentConfig.label} • Playing`);
+                  markPlaybackActive(estimatedSec);
+                }
+              }, 120);
+              return;
+            } catch (e) {}
+          }
+          finishPlayback();
+        };
+
+        const playGeminiNativeNeuralAudio = async () => {
+          if (!speechLockRef.current) return false;
+          if (audioCacheRef.current.has(cacheKey)) {
+            const cachedUrl = audioCacheRef.current.get(cacheKey);
+            const playedCached = await playBlobUrl(
+              cachedUrl,
+              `${activeAccentConfig.label} Neural Voice • Playing`,
+              false
+            );
+            if (playedCached) return true;
+            audioCacheRef.current.delete(cacheKey);
+          }
+          try {
+            const apiKey = '';
+            const ttsUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`;
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 1800);
+            const res = await fetch(ttsUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [
+                  {
+                    parts: [
+                      {
+                        text: `Speak clearly using a ${activeAccentConfig.styleHint} accent at a steady PTE exam pace: ${cleanText}`,
+                      },
+                    ],
+                  },
+                ],
+                generationConfig: {
+                  responseModalities: ['AUDIO'],
+                  speechConfig: {
+                    voiceConfig: {
+                      prebuiltVoiceConfig: { voiceName: activeAccentConfig.geminiVoice },
+                    },
+                  },
+                },
+              }),
+              signal: controller.signal,
+            });
+            clearTimeout(timeoutId);
+            if (!res.ok) return false;
+            const data = await res.json();
+            const inlineData = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+            if (inlineData?.data && speechLockRef.current) {
+              const wavUrl = pcmToWavUrl(inlineData.data, 24000);
+              audioCacheRef.current.set(cacheKey, wavUrl);
+              const playedWav = await playBlobUrl(
+                wavUrl,
+                `${activeAccentConfig.label} Neural Voice • Playing`,
+                false
+              );
+              if (playedWav) return true;
+            }
+          } catch (e) {}
+          return false;
+        };
+
         const trimmedKey = elevenLabsKey.trim();
         const trimmedVoiceId = (elevenLabsVoiceId || '21m00Tcm4TlvDq8ikWAM').trim();
         const cleanBaseUrl = (elevenLabsBaseUrl || 'https://api.elevenlabs.io').trim().replace(/\/+$/, '');
+        const cacheKey = `${cleanBaseUrl}::${trimmedVoiceId}::${activeAccentConfig.id}::${cleanText}`;
 
-        if (trimmedKey.length > 0) {
+        if (!trimmedKey) {
+          if (audioCacheRef.current.has(cacheKey)) {
+            setVoiceStatus(`${activeAccentConfig.label} Cached (Loading...)`);
+            const playedCached = await playBlobUrl(
+              audioCacheRef.current.get(cacheKey),
+              `${activeAccentConfig.label} Neural Voice • Playing`,
+              false
+            );
+            if (playedCached) return;
+          }
+          setVoiceStatus(`${activeAccentConfig.label} (Loading...)`);
+          const playedGemini = await playGeminiNativeNeuralAudio();
+          if (!playedGemini) {
+            playNaturalBrowserSpeech();
+          }
+          return;
+        }
+
+        if (audioCacheRef.current.has(cacheKey)) {
+          setVoiceStatus('ElevenLabs Cached (Loading...)');
+          const playedCached = await playBlobUrl(
+            audioCacheRef.current.get(cacheKey),
+            isVerificationTest ? 'ElevenLabs Cached • Playing' : 'ElevenLabs Cached • Playing',
+            false
+          );
+          if (playedCached) return;
+          audioCacheRef.current.delete(cacheKey);
+        }
+
+        const modelsToTry = ['eleven_multilingual_v2', 'eleven_turbo_v2_5'];
+        let lastErrorMsg = 'Connection failed';
+
+        for (const modelId of modelsToTry) {
+          if (!speechLockRef.current) return;
           try {
-            setVoiceStatus('Streaming ElevenLabs...');
+            setVoiceStatus(`ElevenLabs ${modelId} (Loading...)`);
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 8000);
-            const endpoint = `${cleanBaseUrl}/v1/text-to-speech/${encodeURIComponent(
-              trimmedVoiceId
-            )}?output_format=mp3_44100_128`;
+            const timeoutId = setTimeout(() => controller.abort(), 7000);
+            const endpoint = `${cleanBaseUrl}/v1/text-to-speech/${encodeURIComponent(trimmedVoiceId)}`;
 
-            const res = await fetch(endpoint, {
+            const response = await fetch(endpoint, {
               method: 'POST',
-              mode: 'cors',
               headers: {
                 'xi-api-key': trimmedKey,
                 'Content-Type': 'application/json',
@@ -1187,11 +1577,10 @@
               },
               body: JSON.stringify({
                 text: cleanText,
-                model_id: 'eleven_multilingual_v2',
+                model_id: modelId,
                 voice_settings: {
-                  stability: 0.52,
-                  similarity_boost: 0.78,
-                  style: 0.12,
+                  stability: 0.55,
+                  similarity_boost: 0.8,
                   use_speaker_boost: true,
                 },
               }),
@@ -1199,295 +1588,43 @@
             });
             clearTimeout(timeoutId);
 
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const audioBlob = await res.blob();
+            if (!response.ok) {
+              let detail = `HTTP ${response.status}`;
+              try {
+                const errJson = await response.json();
+                detail = errJson?.detail?.message || errJson?.detail || detail;
+              } catch (e) {}
+              throw new Error(detail);
+            }
+
+            const audioBlob = await response.blob();
             if (!speechLockRef.current) return;
+            if (!audioBlob || audioBlob.size < 100) {
+              throw new Error('Empty audio stream returned');
+            }
 
             const audioUrl = URL.createObjectURL(audioBlob);
-            const audio = new Audio(audioUrl);
-            audioRef.current = audio;
-            setVoiceStatus(isVerificationTest ? 'ElevenLabs Verified ✓' : 'ElevenLabs Playing ✓');
-
-            audio.onloadedmetadata = () => {
-              if (Number.isFinite(audio.duration) && audio.duration > 0) {
-                startAudioProgressBar(audio.duration);
-              }
-            };
-            audio.onended = () => {
-              URL.revokeObjectURL(audioUrl);
-              finishPlayback();
-            };
-            audio.onerror = () => {
-              URL.revokeObjectURL(audioUrl);
-              finishPlayback();
-            };
-
-            await audio.play();
-            return;
-          } catch (err) {
-            setVoiceStatus(`ElevenLabs Fallback (${err?.message || 'Error'}) • Local Voice`);
-          }
-        }
-
-        // 2. Local Natural Voice Engine (zero network lag, smooth human-like pacing)
-        if (typeof window !== 'undefined' && 'speechSynthesis' in window && speechLockRef.current) {
-          const runLocalUtterance = () => {
-            if (!speechLockRef.current) return;
-            const utter = new SpeechSynthesisUtterance(cleanText);
-            const voices = window.speechSynthesis.getVoices() || [];
-            const naturalVoice =
-              voices.find((v) => /Natural|Online \(Natural\)|Aria|Jenny|Guy|Sonia|Ryan/i.test(v.name) && v.lang.startsWith('en')) ||
-              voices.find((v) => /Google US English|Google UK English Female|Samantha|Daniel/i.test(v.name)) ||
-              voices.find((v) => v.lang.startsWith('en'));
-
-            if (naturalVoice) {
-              utter.voice = naturalVoice;
-              utter.lang = naturalVoice.lang || 'en-US';
-            } else {
-              utter.lang = 'en-US';
-            }
-            utter.rate = 0.94;
-            utter.pitch = 1.03;
-            utter.volume = 1.0;
-
-            utter.onstart = () => {
-              if (speechLockRef.current) {
-                setVoiceStatus(
-                  isVerificationTest
-                    ? `Local Natural Voice (${naturalVoice?.name || 'EN'}) Ready ✓`
-                    : 'Local Natural Voice Playing'
-                );
-              }
-            };
-            utter.onend = finishPlayback;
-            utter.onerror = finishPlayback;
-
-            try {
-              window.speechSynthesis.speak(utter);
-            } catch (e) {
-              finishPlayback();
-            }
-          };
-
-          const existingVoices = window.speechSynthesis.getVoices();
-          if (existingVoices && existingVoices.length > 0) {
-            runLocalUtterance();
-          } else {
-            let fired = false;
-            const onVoicesReady = () => {
-              if (fired) return;
-              fired = true;
-              window.speechSynthesis.removeEventListener('voiceschanged', onVoicesReady);
-              runLocalUtterance();
-            };
-            window.speechSynthesis.addEventListener('voiceschanged', onVoicesReady);
-            setTimeout(() => onVoicesReady(), 120);
-          }
-          return;
-        }
-
-        finishPlayback();
-      };
-
-      // ============================================================================
-      // LIVE GEMINI AI CHAT + AUTOMATIC CONTINUATION OF STUDY FLOW
-      // ============================================================================
-      const buildAutomatedNextStepTurn = (
-        customIntroText = null,
-        overrideOverviewIds = completedOverviewIds,
-        overrideStage2Videos = completedStage2Videos,
-        overrideStage2Cursor = stage2TypeCursor
-      ) => {
-        const nowStage2 = overrideOverviewIds.length >= STAGE_1_OVERVIEW_VIDEOS.length || stage2UnlockedManual;
-        const effectiveStage = nowStage2 ? 2 : 1;
-
-        if (effectiveStage === 1) {
-          const nextOverview = STAGE_1_OVERVIEW_VIDEOS.find((v) => !overrideOverviewIds.includes(v.id));
-          const nextEasyQ = pickNextQuestion(1, null);
-          return {
-            id: `auto-step-${Date.now() + 2}`,
-            sender: 'ai',
-            isNextStepCard: true,
-            text:
-              customIntroText ||
-              `Continuing your Stage 1 (Days 1–2) flow: watch the next Exam Overview module (${overrideOverviewIds.length + 1}/5) or practice an easy foundational question:`,
-            suggestedVideo: nextOverview
-              ? {
-                  id: nextOverview.id,
-                  title: nextOverview.title,
-                  duration: nextOverview.duration,
-                  stageLabel: `Stage 1 • Overview Lesson (${overrideOverviewIds.length + 1}/5)`,
-                  summary: nextOverview.summary,
-                }
-              : null,
-            nextQuestionPreview: nextEasyQ,
-            offerPracticeAfter: true,
-          };
-        }
-
-        // Stage 2: Interface Intro -> Practice -> Task Req (if available) -> Tips & Techniques -> Next Type Interface
-        const targetType = PTE_QUESTION_TYPES[overrideStage2Cursor % PTE_QUESTION_TYPES.length];
-        const intVidId = `int-${targetType.id}`;
-        const reqVidId = `req-${targetType.id}`;
-        const tipsVidId = `tips-${targetType.id}`;
-
-        let videoToSuggest = null;
-        if (!overrideStage2Videos.includes(intVidId)) {
-          videoToSuggest = {
-            id: intVidId,
-            typeId: targetType.id,
-            videoRole: 'interface',
-            title: `${targetType.name} — Interface Introduction`,
-            duration: '03:15',
-            stageLabel: `Stage 2 • Step 1: ${targetType.skill} Interface`,
-            summary: `Watch the exam interface walkthrough for ${targetType.name} first, then complete a timed practice question.`,
-          };
-        } else if (targetType.hasTaskReq && !overrideStage2Videos.includes(reqVidId)) {
-          videoToSuggest = {
-            id: reqVidId,
-            typeId: targetType.id,
-            videoRole: 'task_req',
-            title: `${targetType.name} — Task Requirements & Scoring Criteria`,
-            duration: '04:40',
-            stageLabel: `Stage 2 • Step 2: ${targetType.skill} Task Requirements`,
-            summary: `Official scoring criteria, word/time limits, and form requirements for ${targetType.name} (${targetType.timeRule}).`,
-          };
-        } else {
-          videoToSuggest = {
-            id: tipsVidId,
-            typeId: targetType.id,
-            videoRole: 'tips',
-            title: `${targetType.name} — Tips & High-Score Techniques`,
-            duration: '06:10',
-            stageLabel: `Stage 2 • Step 3: ${targetType.skill} Tips & Techniques`,
-            summary: `Proven templates, elimination shortcuts, and time-saving tactics to master ${targetType.name}.`,
-          };
-        }
-
-        const nextStage2Q = pickNextQuestion(2, targetType.id);
-        return {
-          id: `auto-step-${Date.now() + 2}`,
-          sender: 'ai',
-          isNextStepCard: true,
-          text:
-            customIntroText ||
-            `Continuing your Stage 2 mastery flow for ${targetType.name} (${targetType.skill}):`,
-          suggestedVideo: videoToSuggest,
-          nextQuestionPreview: nextStage2Q,
-          offerPracticeAfter: true,
-        };
-      };
-
-      const handleSendChat = async (e) => {
-        e.preventDefault();
-        const trimmed = chatInput.trim();
-        if (!trimmed || isChatLoading) return;
-        setChatInput('');
-
-        const userMsg = { id: `u-${Date.now()}`, sender: 'user', text: trimmed };
-        setMessages((prev) => [...prev, userMsg]);
-        setIsChatLoading(true);
-
-        const systemPrompt = `You are the PTE Studio AI Coach helping ${studentName} prepare for the PTE Academic exam.
-Student Profile:
-- Current Baseline / Predicted Score: ${predictedExamScore}/90
-- Target Band: ${goalObj.label} (${goalObj.range})
-- Exam Date: ${testDate} (${daysUntilExam} days remaining)
-- Current Curriculum Stage: Stage ${currentStage} (${
-          currentStage === 1
-            ? 'Days 1–2 Exam Overview & Easy Foundational Practice'
-            : 'Stage 2 Full 22-Task Mastery (Interface Video -> Practice -> Task Requirements -> Tips & Techniques)'
-        })
-- Completed Overview Videos: ${completedOverviewIds.length}/5
-
-Official PTE Time Rules:
-- Read Aloud: 30-40s prep and 30-40s speak depending on text length.
-- Repeat Sentence: Start immediately after audio, max 15s.
-- Describe Image: 25s prep, 40s speak.
-- Retell Lecture: 10s prep after audio, 40s speak.
-- Answer Short Question: Almost no prep, max 10s.
-- Summarize Group Discussion: 10s prep, up to 2 minutes (120s) speak.
-- Respond to a Situation: 10s prep, 40s speak.
-- Summarize Written Text: 10 minutes (finish 2 mins early to check single-sentence 5-75 word rule).
-- Write Essay: 20 minutes (200-300 words, finish 2 mins early to proofread).
-- Reading FIB Dropdown: 2 to 2.5 minutes per item.
-- Reading MCQ Multiple: 30s to 1 minute max.
-- Reorder Paragraphs: 1.5 to 2 minutes max.
-- Reading FIB Drag & Drop: 1.5 to 2 minutes per item.
-- Reading MCQ Single: Final task (~1 minute).
-- Listening HCS / MCQ Single / SMW / HIW: Choose immediately after audio stops.
-- Listening FIB: ~30s checking spelling after recording stops.
-- Write From Dictation: ~1 to 1.5 minutes per item depending on remaining time.
-
-Answer the student's question directly, thoroughly, and clearly in a friendly coaching tone.`;
-
-        const apiKey = '';
-        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
-
-        // Include recent conversation turns for live multi-turn AI context
-        const recentHistory = messages
-          .filter((m) => (m.sender === 'user' || m.sender === 'ai') && m.text)
-          .slice(-6)
-          .map((m) => ({
-            role: m.sender === 'user' ? 'user' : 'model',
-            parts: [{ text: m.text }],
-          }));
-        recentHistory.push({ role: 'user', parts: [{ text: trimmed }] });
-
-        const callGeminiWithRetry = async (retries = 3, delay = 1000) => {
-          for (let attempt = 0; attempt <= retries; attempt++) {
-            try {
-              const response = await fetch(apiUrl, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  contents: recentHistory,
-                  systemInstruction: { parts: [{ text: systemPrompt }] },
-                }),
-              });
-              if (!response.ok) throw new Error(`HTTP ${response.status}`);
-              const data = await response.json();
-              const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-              if (!text) throw new Error('Empty AI candidate');
-              return text;
-            } catch (err) {
-              if (attempt === retries) throw err;
-              await new Promise((res) => setTimeout(res, delay * Math.pow(2, attempt)));
-            }
-          }
-        };
-
-        try {
-          const replyText = await callGeminiWithRetry();
-          const aiReplyMsg = {
-            id: `a-${Date.now()}`,
-            sender: 'ai',
-            text: replyText,
-          };
-
-          // Automatically append the continuation step if no active practice is currently open
-          if (!activePractice) {
-            const autoNextTurn = buildAutomatedNextStepTurn(
-              'Ready to keep going? Here is your next automated step in your study plan:'
+            audioCacheRef.current.set(cacheKey, audioUrl);
+            const played = await playBlobUrl(
+              audioUrl,
+              isVerificationTest ? 'ElevenLabs Connected • Playing' : 'ElevenLabs • Playing',
+              false
             );
-            setMessages((prev) => [...prev, aiReplyMsg, autoNextTurn]);
-          } else {
-            setMessages((prev) => [...prev, aiReplyMsg]);
+            if (played) return;
+          } catch (err) {
+            lastErrorMsg =
+              err?.name === 'AbortError'
+                ? 'Request timed out'
+                : err?.message === 'Failed to fetch'
+                ? 'Network / CORS blocked in browser'
+                : err?.message || 'Connection failed';
           }
-        } catch (err) {
-          const fallbackMsg = {
-            id: `a-${Date.now()}`,
-            sender: 'ai',
-            text: `Here is how that applies to your ${goalObj.label} (${goalObj.range}) target: focus on strict time management across Reading and Listening while keeping steady Oral Fluency in Speaking. Let’s continue your automated study path below:`,
-          };
-          if (!activePractice) {
-            const autoNextTurn = buildAutomatedNextStepTurn();
-            setMessages((prev) => [...prev, fallbackMsg, autoNextTurn]);
-          } else {
-            setMessages((prev) => [...prev, fallbackMsg]);
-          }
-        } finally {
-          setIsChatLoading(false);
+        }
+
+        setVoiceStatus(`ElevenLabs: ${lastErrorMsg} • ${activeAccentConfig.label} (Loading...)`);
+        const playedGeminiFallback = await playGeminiNativeNeuralAudio();
+        if (!playedGeminiFallback) {
+          playNaturalBrowserSpeech();
         }
       };
 
@@ -1519,6 +1656,8 @@ Answer the student's question directly, thoroughly, and clearly in a friendly co
         stopAllAudio();
         const typeMeta = PTE_QUESTION_TYPES.find((t) => t.id === question.typeId) || PTE_QUESTION_TYPES[0];
 
+        pendingQuestionJumpRef.current = true;
+        setPracticeLaunchTick((t) => t + 1);
         setActivePractice({
           question,
           typeMeta,
@@ -2137,14 +2276,28 @@ Answer the student's question directly, thoroughly, and clearly in a friendly co
                     </div>
 
                     {currentDiag.audioScript && (
-                      <div className="p-4 rounded-[24px] bg-[#CA8BF6]/15 border border-[#CA8BF6]/30 flex items-center justify-between gap-4">
-                        <div className="flex items-center gap-3">
+                      <div className="p-4 rounded-[24px] bg-[#CA8BF6]/15 border border-[#CA8BF6]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div className="flex items-center gap-3 flex-1">
                           <div className="w-10 h-10 rounded-full bg-[#212531] text-[#CA8BF6] flex items-center justify-center shrink-0">
                             <Icon name="volume" className="w-4 h-4" />
                           </div>
-                          <div>
-                            <p className="text-xs font-bold text-[#212531]">Listening Audio Clip</p>
-                            <p className="text-[11px] text-[#212531]/65">Click play to hear the recorded academic excerpt.</p>
+                          <div className="flex-1 space-y-1.5">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-bold text-[#212531]">Listening Audio Clip</span>
+                              <span className="text-[11px] text-[#212531]/65">
+                                {isLoadingAudio
+                                  ? '(Loading...)'
+                                  : isSpeakingAudio
+                                  ? `Playing (${audioProgress}%)`
+                                  : 'Ready'}
+                              </span>
+                            </div>
+                            <div className="h-2 rounded-full bg-[#212531]/10 overflow-hidden">
+                              <div
+                                className="h-full bg-[#212531] transition-all duration-150 ease-linear"
+                                style={{ width: `${audioProgress}%` }}
+                              />
+                            </div>
                           </div>
                         </div>
                         <button
@@ -2153,7 +2306,7 @@ Answer the student's question directly, thoroughly, and clearly in a friendly co
                           className="px-4 py-2 rounded-full bg-[#212531] text-white text-xs font-semibold flex items-center gap-2 hover:bg-[#212531]/90 cursor-pointer shrink-0"
                         >
                           <Icon name="play" className="w-3.5 h-3.5 text-[#CA8BF6]" />
-                          {isSpeakingAudio ? 'Playing...' : 'Play Audio'}
+                          {isLoadingAudio ? '(Loading...)' : isSpeakingAudio ? 'Playing...' : 'Play Audio'}
                         </button>
                       </div>
                     )}
@@ -2410,66 +2563,7 @@ Answer the student's question directly, thoroughly, and clearly in a friendly co
               })}
             </nav>
 
-            {/* Clean Session Reset Bar */}
-            <div className="mx-3.5 mt-auto mb-4 p-4 rounded-[24px] bg-[#F8F6F0] border border-[#212531]/10 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#212531]/75 flex items-center gap-1.5">
-                  <Icon name="volume" className="w-3.5 h-3.5 text-[#A855F7]" />
-                  ElevenLabs Voice
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    playNaturalVoice(
-                      'Welcome to PTE Studio. Your ElevenLabs audio coach is calibrated and ready.',
-                      true
-                    )
-                  }
-                  className="px-3 py-1 rounded-full bg-[#212531] text-[#CA8BF6] text-[10px] font-bold hover:opacity-90 cursor-pointer"
-                >
-                  {isSpeakingAudio ? 'Playing...' : 'Test Voice'}
-                </button>
-              </div>
-              <p className="text-[11px] text-[#212531]/70 break-words leading-snug">{voiceStatus}</p>
-              <input
-                type="password"
-                value={elevenLabsKey}
-                onChange={(e) => {
-                  setElevenLabsKey(e.target.value);
-                  setVoiceStatus(
-                    e.target.value.trim().length > 0
-                      ? 'ElevenLabs Key Ready • Click Test Voice'
-                      : 'Enter ElevenLabs API Key for Studio Voice'
-                  );
-                }}
-                placeholder="Paste ElevenLabs API Key..."
-                className="w-full px-3.5 py-1.5 rounded-full bg-white border border-[#212531]/15 text-xs text-[#212531] placeholder-[#212531]/40 focus:outline-none focus:border-[#CA8BF6]"
-              />
-              <input
-                type="text"
-                value={elevenLabsVoiceId}
-                onChange={(e) => setElevenLabsVoiceId(e.target.value)}
-                placeholder="Voice ID (e.g. 21m00Tcm4TlvDq8ikWAM)"
-                className="w-full px-3.5 py-1.5 rounded-full bg-white border border-[#212531]/15 text-xs text-[#212531] placeholder-[#212531]/40 focus:outline-none focus:border-[#CA8BF6]"
-              />
-              <input
-                type="text"
-                value={elevenLabsBaseUrl}
-                onChange={(e) => setElevenLabsBaseUrl(e.target.value)}
-                placeholder="API Base URL (default: https://api.elevenlabs.io)"
-                className="w-full px-3.5 py-1.5 rounded-full bg-white border border-[#212531]/15 text-xs text-[#212531] placeholder-[#212531]/40 focus:outline-none focus:border-[#CA8BF6]"
-              />
-              <div className="pt-1 flex items-center justify-between text-[11px] text-[#212531]/60 border-t border-[#212531]/10">
-                <span>Progress auto-saved</span>
-                <button
-                  type="button"
-                  onClick={handleResetProgress}
-                  className="text-[#212531] font-semibold hover:underline cursor-pointer flex items-center gap-1"
-                >
-                  <Icon name="rotate" className="w-3 h-3" /> Reset
-                </button>
-              </div>
-            </div>
+            {/* Studio Voice controls hidden from UI while remaining active in background */}
           </aside>
 
           {/* MAIN CONTENT AREA */}
@@ -2498,9 +2592,15 @@ Answer the student's question directly, thoroughly, and clearly in a friendly co
 
                   {/* Conversational Stream */}
                   <div className="flex-1 px-4 sm:px-6 py-4 space-y-5">
-                    {messages.map((msg) => (
+                    {messages.map((msg, msgIdx) => {
+                      const isLastEvalCard =
+                        msg.sender === 'practice_record' &&
+                        msgIdx ===
+                          messages.map((m) => m.sender).lastIndexOf('practice_record');
+                      return (
                       <div
                         key={msg.id}
+                        ref={isLastEvalCard ? latestEvalRef : null}
                         className={`flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}
                       >
                         <div className={`max-w-3xl w-full ${msg.sender === 'user' ? 'flex justify-end' : ''}`}>
@@ -2684,7 +2784,8 @@ Answer the student's question directly, thoroughly, and clearly in a friendly co
                           )}
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
 
                     {isChatLoading && (
                       <div className="flex justify-start">
@@ -2699,7 +2800,10 @@ Answer the student's question directly, thoroughly, and clearly in a friendly co
                     {/* OFFICIAL PTE EXAM SIMULATOR (PROMINENT TASK FOCUS HEADER)     */}
                     {/* ============================================================ */}
                     {activePractice && (
-                      <div className="rounded-[30px] overflow-hidden border-2 border-[#212531] bg-white shadow-lg">
+                      <div
+                        ref={latestFlowRef}
+                        className="rounded-[30px] overflow-hidden border-2 border-[#212531] bg-white shadow-lg"
+                      >
                         <div className="bg-[#212531] text-white px-6 py-4 flex flex-wrap items-center justify-between gap-3">
                           <div className="space-y-1">
                             <div className="flex items-center gap-2">
@@ -2750,7 +2854,11 @@ Answer the student's question directly, thoroughly, and clearly in a friendly co
                                   {activePractice.question.typeId === 'SMW' && '(Ends with Beep)'}
                                 </span>
                                 <span className="text-[#212531]/65">
-                                  {isSpeakingAudio ? `Playing (${audioProgress}%)` : 'Ready'}
+                                  {isLoadingAudio
+                                    ? '(Loading...)'
+                                    : isSpeakingAudio
+                                    ? `Playing (${audioProgress}%)`
+                                    : 'Ready'}
                                 </span>
                               </div>
                               <div className="h-2.5 rounded-full bg-[#212531]/10 overflow-hidden">
@@ -2765,7 +2873,11 @@ Answer the student's question directly, thoroughly, and clearly in a friendly co
                                 className="px-4 py-2 rounded-full bg-[#212531] text-white text-xs font-semibold flex items-center gap-2 hover:bg-[#212531]/90 cursor-pointer"
                               >
                                 <Icon name="volume" className="w-3.5 h-3.5 text-[#CA8BF6]" />
-                                {isSpeakingAudio ? 'Playing Audio...' : 'Play Audio Clip'}
+                                {isLoadingAudio
+                                  ? '(Loading...)'
+                                  : isSpeakingAudio
+                                  ? 'Playing Audio...'
+                                  : 'Play Audio Clip'}
                               </button>
                             </div>
                           )}
@@ -3191,6 +3303,8 @@ Answer the student's question directly, thoroughly, and clearly in a friendly co
                         </div>
                       </div>
                     )}
+
+                    {!activePractice && <div ref={latestFlowRef} className="h-1" />}
                   </div>
 
                   {/* Bottom Full-Pill Prompt Bar */}
@@ -3619,8 +3733,8 @@ Answer the student's question directly, thoroughly, and clearly in a friendly co
           {/* NETFLIX-STYLE CINEMA VIDEO LESSON MODAL                              */}
           {/* ==================================================================== */}
           {playingVideoModal && (
-            <div className="fixed inset-0 z-50 bg-[#12141C]/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
-              <div className="max-w-5xl w-full rounded-[32px] bg-[#181B24] text-white border border-white/15 overflow-hidden shadow-2xl my-auto">
+            <div className="fixed inset-0 z-50 bg-[#12141C]/90 backdrop-blur-md flex items-center justify-center p-2 sm:p-5 overflow-y-auto">
+              <div className="max-w-6xl w-full rounded-[32px] bg-[#181B24] text-white border border-white/15 overflow-hidden shadow-2xl my-auto">
                 <div className="px-6 py-4 bg-[#12141C] border-b border-white/10 flex items-center justify-between gap-4">
                   <div className="flex items-center gap-3">
                     <span className="px-3 py-1 rounded-full bg-[#CA8BF6] text-[#212531] text-[11px] font-extrabold uppercase tracking-wider">
@@ -3646,10 +3760,10 @@ Answer the student's question directly, thoroughly, and clearly in a friendly co
                       controls
                       autoPlay
                       src={videoUrls[playingVideoModal.id]}
-                      className="w-full aspect-video max-h-[62vh] mx-auto"
+                      className="w-full aspect-video max-h-[72vh] mx-auto"
                     />
                   ) : (
-                    <div className="aspect-video max-h-[62vh] w-full bg-gradient-to-t from-[#181B24] via-[#261D33] to-[#212531] p-8 sm:p-14 flex flex-col justify-end relative overflow-hidden">
+                    <div className="aspect-video max-h-[72vh] w-full bg-gradient-to-t from-[#181B24] via-[#261D33] to-[#212531] p-8 sm:p-14 flex flex-col justify-end relative overflow-hidden">
                       <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                         <div className="w-24 h-24 rounded-full bg-[#CA8BF6]/20 flex items-center justify-center backdrop-blur-xs border border-[#CA8BF6]/40">
                           <div className="w-16 h-16 rounded-full bg-[#CA8BF6] text-[#212531] flex items-center justify-center shadow-lg">
@@ -3687,7 +3801,11 @@ Answer the student's question directly, thoroughly, and clearly in a friendly co
                       className="px-5 py-2.5 rounded-full bg-white text-[#212531] text-xs font-bold flex items-center gap-2 hover:bg-white/90 cursor-pointer"
                     >
                       <Icon name="volume" className="w-4 h-4 text-[#A855F7]" />
-                      {isSpeakingAudio ? 'Narrating Lesson...' : 'Play Audio Lesson'}
+                      {isLoadingAudio
+                        ? '(Loading...)'
+                        : isSpeakingAudio
+                        ? 'Narrating Lesson...'
+                        : 'Play Audio Lesson'}
                     </button>
                     <span className="text-xs text-white/55">
                       Attach your own video file in the Video Lessons tab anytime.
