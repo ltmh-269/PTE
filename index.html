@@ -1202,6 +1202,34 @@
           } catch (e) {}
         }
 
+        // 3B. Multi-Accent Cloud Neural Voice (US / UK / AU) for GitHub Pages when no API key is injected
+        if (speechLockRef.current) {
+          setVoiceStatus('Loading...');
+          try {
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 1800);
+            const cloudRes = await fetch('https://gesserit.com/api/tiktok-tts', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                text: cleanText,
+                voice: randomProfile.neuralCode,
+              }),
+              signal: controller.signal,
+            });
+            clearTimeout(timeoutId);
+            if (cloudRes.ok && speechLockRef.current) {
+              const cloudData = await cloudRes.json();
+              if (cloudData?.data) {
+                const mp3Url = `data:audio/mpeg;base64,${cloudData.data}`;
+                audioCacheRef.current.set(cacheKey, mp3Url);
+                const ok = await playAudioUrl(mp3Url);
+                if (ok) return;
+              }
+            }
+          } catch (e) {}
+        }
+
         // 4. Instant Multi-Accent Regional Browser Neural Voice (en-US / en-GB / en-AU)
         if (typeof window !== 'undefined' && 'speechSynthesis' in window && speechLockRef.current) {
           try {
