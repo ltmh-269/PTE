@@ -249,6 +249,10 @@
       { id: 'UK_2', region: 'UK', lang: 'en-GB', elevenId: 'XB0fDUnXU5powFXDhCwa', neuralCode: 'en_uk_003', geminiVoice: 'Kore', styleHint: 'articulate British' },
     ];
 
+    // Backend endpoint: set this once after deploying the Vercel API function.
+    // Students never need to enter or see an ElevenLabs API key.
+    const ELEVENLABS_PROXY_URL = 'https://pte-testing-demo.vercel.app/api/tts';
+
     // ============================================================================
     // OFFICIAL PTE QUESTION TYPES, TIME RULES & CURRICULUM METADATA
     // ============================================================================
@@ -751,11 +755,7 @@
       const [playingVideoModal, setPlayingVideoModal] = useState(null);
 
       // --- ELEVENLABS & MULTI-ACCENT STUDIO VOICE STATE ---
-      const [elevenLabsKey, setElevenLabsKey] = useState(initialProfile?.elevenLabsKey ?? '');
       const [geminiUserKey, setGeminiUserKey] = useState(initialProfile?.geminiUserKey ?? '');
-      const [elevenLabsBaseUrl, setElevenLabsBaseUrl] = useState(
-        initialProfile?.elevenLabsBaseUrl ?? 'https://api.elevenlabs.io'
-      );
       const [currentAccentRegion, setCurrentAccentRegion] = useState('US');
       const [voiceStatus, setVoiceStatus] = useState('Ready');
       const [isLoadingAudio, setIsLoadingAudio] = useState(false);
@@ -834,7 +834,6 @@
           stage2TypeCursor,
           stage2UnlockedManual,
           videoUrls,
-          elevenLabsBaseUrl,
           messages,
           seenQuestionIds,
           activePractice,
@@ -857,7 +856,6 @@
         stage2TypeCursor,
         stage2UnlockedManual,
         videoUrls,
-        elevenLabsBaseUrl,
         messages,
         seenQuestionIds,
         activePractice,
@@ -870,7 +868,6 @@
         stopAllAudio();
         setStudentName(cleanName);
         setIsAuthenticated(true);
-        setElevenLabsKey('');
         setGeminiUserKey('');
         // Profile selection is kept in localStorage, not a sticky active-user cookie.
 
@@ -1131,71 +1128,52 @@
           audioCacheRef.current.delete(cacheKey);
         }
 
-        // ElevenLabs is the only speech engine in this demo. Never silently downgrade
-        // to the robotic browser voice, because that makes audio quality inconsistent.
-        const trimmedElevenKey = elevenLabsKey.trim();
-        if (!trimmedElevenKey) {
+        // All speech requests go through the serverless backend. The ElevenLabs
+        // secret stays on the server and is never requested from students.
+        if (!ELEVENLABS_PROXY_URL || ELEVENLABS_PROXY_URL.includes('YOUR-VERCEL-PROJECT')) {
           speechLockRef.current = false;
           setIsLoadingAudio(false);
-          setIsSpeakingAudio(false);
-          setIsPausedAudio(false);
-          setVoiceStatus('Add ElevenLabs API key');
+          setVoiceStatus('Audio service is not connected yet. Please configure the backend endpoint.');
           return;
         }
 
         if (speechLockRef.current) {
-          setVoiceStatus('Connecting to ElevenLabs…');
+          setVoiceStatus('Generating natural voice…');
           const controller = new AbortController();
           audioRequestRef.current = controller;
-          const timeoutId = setTimeout(() => controller.abort(), 20000);
+          const timeoutId = setTimeout(() => controller.abort(), 30000);
           try {
-            const base = (elevenLabsBaseUrl || 'https://api.elevenlabs.io').trim().replace(/\/+$/, '');
-            const requestVoice = async (voiceId) => fetch(`${base}/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`, {
+            const res = await fetch(ELEVENLABS_PROXY_URL, {
               method: 'POST',
-              headers: { 'xi-api-key': trimmedElevenKey, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
-              body: JSON.stringify({
-                text: cleanText,
-                // Multilingual v2 is the more reliable high-quality choice for PTE narration.
-                model_id: 'eleven_multilingual_v2',
-                voice_settings: { stability: 0.42, similarity_boost: 0.80, style: 0.22, use_speaker_boost: true },
-              }),
+              headers: { 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
+              body: JSON.stringify({ text: cleanText, voiceId: randomProfile.elevenId }),
               signal: controller.signal,
             });
-            let res = await requestVoice(randomProfile.elevenId);
-            // If a regional preset is unavailable to this account, retry once with
-            // ElevenLabs' documented public example voice. Authentication/quota errors
-            // are not retried because another voice cannot fix them.
-            if ((res.status === 404 || res.status === 422) && randomProfile.elevenId !== 'JBFqnCBsd6RMkjVDRZzb') {
-              res = await requestVoice('JBFqnCBsd6RMkjVDRZzb');
-            }
             clearTimeout(timeoutId);
             if (audioRequestRef.current === controller) audioRequestRef.current = null;
             if (!res.ok) {
-              let rawDetail = '';
-              try { rawDetail = await res.text(); } catch (e) {}
-              let detail = rawDetail;
+              let detail = '';
               try {
-                const parsed = JSON.parse(rawDetail);
-                detail = parsed?.detail?.message || parsed?.detail?.status || parsed?.message || rawDetail;
+                const payload = await res.json();
+                detail = payload?.error || payload?.message || '';
               } catch (e) {}
               const friendly = {
-                401: 'API key rejected. Create a new ElevenLabs key and paste it into the Voice API Key field.',
-                403: 'This API key does not have permission to generate speech. Check its permissions.',
-                404: 'The selected voice is unavailable. Check that the voice is accessible to your account.',
-                422: 'ElevenLabs could not process this text or voice. Try a shorter sample.',
-                429: 'ElevenLabs rate limit reached. Wait a moment and try again.',
-                500: 'ElevenLabs is temporarily unavailable. Please try again shortly.',
-                503: 'ElevenLabs is temporarily unavailable. Please try again shortly.',
+                400: 'The audio request was invalid. Try a shorter recording.',
+                401: 'The audio service needs a valid ElevenLabs key. Please contact the site administrator.',
+                403: 'The audio service is not authorised to generate speech.',
+                429: 'The demo audio limit has been reached. Please wait and try again.',
+                500: 'The audio service is not configured correctly. Please contact the site administrator.',
+                502: 'ElevenLabs could not generate this recording. Please try again.',
+                503: 'The audio service is temporarily unavailable. Please try again shortly.',
               };
-              throw new Error(friendly[res.status] || `ElevenLabs error (${res.status}): ${String(detail).slice(0, 180)}`);
+              throw new Error(friendly[res.status] || detail || `Audio service error (${res.status}).`);
             }
             const contentType = res.headers.get('content-type') || '';
             if (!contentType.includes('audio')) {
-              const bodyText = await res.text().catch(() => '');
-              throw new Error(`ElevenLabs returned an unexpected response instead of audio. ${bodyText.slice(0, 120)}`);
+              throw new Error('The audio service returned an unexpected response.');
             }
             const blob = await res.blob();
-            if (!blob.size) throw new Error('ElevenLabs returned an empty audio file. Please try again.');
+            if (!blob.size) throw new Error('The audio service returned an empty recording.');
             if (!speechLockRef.current) return;
             const url = URL.createObjectURL(blob);
             audioCacheRef.current.set(cacheKey, url);
@@ -1212,18 +1190,15 @@
             clearTimeout(timeoutId);
             if (audioRequestRef.current === controller) audioRequestRef.current = null;
             if (!speechLockRef.current) return;
-            console.warn('ElevenLabs playback failed:', err);
+            console.warn('Natural audio playback failed:', err);
             speechLockRef.current = false;
             setIsLoadingAudio(false);
             setIsSpeakingAudio(false);
             setIsPausedAudio(false);
             setAudioProgress(0);
-            const readableError = err.name === 'AbortError'
-              ? 'ElevenLabs timed out. Check your connection and try again.'
-              : err instanceof TypeError
-                ? 'Could not reach ElevenLabs. Check your internet connection, API key, and browser network permissions.'
-                : (err.message || 'ElevenLabs unavailable');
-            setVoiceStatus(readableError);
+            setVoiceStatus(err.name === 'AbortError'
+              ? 'Audio generation timed out. Please try again.'
+              : (err.message || 'Natural audio is unavailable. Please try again.'));
             return;
           }
         }
@@ -2137,35 +2112,20 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
 
                     {currentDiag.audioScript && (
                       <div className="space-y-3">
-                        <div className="rounded-2xl border border-[#CA8BF6]/40 bg-[#CA8BF6]/10 p-4 space-y-2.5">
-                          <div className="flex items-center justify-between gap-3">
-                            <div>
-                              <p className="text-xs font-bold text-[#212531]">Enable natural listening audio</p>
-                              <p className="text-[11px] text-[#212531]/65">Enter your ElevenLabs API key here to play the placement-test recordings.</p>
-                            </div>
-                            <span className="shrink-0 text-[10px] font-bold text-[#A855F7]">{elevenLabsKey.trim() ? 'KEY ADDED' : 'KEY NEEDED'}</span>
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CA8BF6]/30 bg-[#CA8BF6]/10 px-4 py-3">
+                          <div>
+                            <p className="text-xs font-bold text-[#212531]">Natural listening audio</p>
+                            <p className="text-[11px] text-[#212531]/65">Studio-quality voice powered by ElevenLabs</p>
                           </div>
-                          <input
-                            type="password"
-                            value={elevenLabsKey}
-                            onChange={(e) => { setElevenLabsKey(e.target.value); setVoiceStatus('Key entered. Ready to test.'); }}
-                            placeholder="Paste your ElevenLabs API key here"
-                            autoComplete="off"
-                            spellCheck={false}
-                            className="w-full rounded-xl border border-[#212531]/15 bg-white px-3.5 py-2.5 text-xs text-[#212531] placeholder:text-[#212531]/40 focus:outline-none focus:border-[#A855F7]"
-                          />
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-[10px] text-[#212531]/65" aria-live="polite">{voiceStatus}</span>
-                            <button
-                              type="button"
-                              disabled={!elevenLabsKey.trim() || isLoadingAudio || isSpeakingAudio}
-                              onClick={() => playNaturalVoice('Hello! This is a quick audio test for your PTE placement test. The recording should sound clear, relaxed, and natural.')}
-                              className="rounded-full bg-[#212531] px-4 py-2 text-[10px] font-bold text-white disabled:opacity-40"
-                            >
-                              Test voice
-                            </button>
-                          </div>
-                          <p className="text-[10px] leading-relaxed text-[#212531]/50">For this temporary demo, the key is sent directly from your browser. Use a temporary restricted key and revoke it after testing.</p>
+                          <span className="text-[10px] font-semibold text-[#A855F7]" aria-live="polite">{voiceStatus}</span>
+                          <button
+                            type="button"
+                            disabled={isLoadingAudio || isSpeakingAudio}
+                            onClick={() => playNaturalVoice('Hello! This is a quick audio test for your PTE placement test. The recording should sound clear, relaxed, and natural.')}
+                            className="rounded-full bg-[#212531] px-4 py-2 text-[10px] font-bold text-white disabled:opacity-40"
+                          >
+                            Test voice
+                          </button>
                         </div>
                         <AudioPlayerBar
                           text={currentDiag.audioScript}
@@ -2430,33 +2390,6 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
                 );
               })}
             </nav>
-
-            {/* Optional API Key Box for GitHub Pages Deployment */}
-            <div className="mx-3.5 mt-auto mb-2 p-3.5 rounded-[22px] bg-[#F8F6F0] border border-[#212531]/10 space-y-2">
-              <div className="flex items-center justify-between text-[11px] font-bold text-[#212531]/75">
-                <span>Voice API Key (This Browser Only)</span>
-                <span className="text-[10px] font-semibold text-[#A855F7]">
-                  {elevenLabsKey.trim() ? 'ElevenLabs' : 'Key required'}
-                </span>
-              </div>
-              <input
-                type="password"
-                value={elevenLabsKey}
-                onChange={(e) => setElevenLabsKey(e.target.value)}
-                placeholder="Paste ElevenLabs API key..."
-                autoComplete="off"
-                className="w-full px-3 py-1.5 rounded-full bg-white border border-[#212531]/15 text-[11px] text-[#212531] placeholder-[#212531]/40 focus:outline-none focus:border-[#CA8BF6]"
-              />
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] leading-relaxed text-[#212531]/60" aria-live="polite">{voiceStatus}</span>
-                <button type="button" disabled={!elevenLabsKey.trim() || isLoadingAudio || isSpeakingAudio}
-                  onClick={() => playNaturalVoice('Hello! This is a voice quality test. Your PTE listening practice should sound clear, relaxed, and natural.')}
-                  className="shrink-0 px-3 py-1.5 rounded-full bg-[#212531] text-white text-[10px] font-bold disabled:opacity-40">
-                  Test voice
-                </button>
-              </div>
-              <p className="text-[10px] leading-relaxed text-[#212531]/50">Demo mode: the key is sent directly from this browser and can be inspected by anyone with access to this page. Use a temporary, restricted key only. Do not use this setup for a public launch.</p>
-            </div>
 
             {/* Session Auto-Save & Switch User Footer */}
             <div className="mx-3.5 mb-4 p-4 rounded-[26px] bg-[#F8F6F0] border border-[#212531]/10 space-y-2 text-[11px] text-[#212531]/65">
