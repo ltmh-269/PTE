@@ -1107,8 +1107,20 @@
               clearAudioProgressTimer();
             };
             audio.onended = () => { finishPlayback(); resolve(true); };
-            audio.onerror = () => { clearAudioProgressTimer(); resolve(false); };
-            audio.play().catch(() => { clearAudioProgressTimer(); resolve(false); });
+            audio.onerror = () => {
+              clearAudioProgressTimer();
+              const mediaError = audio.error;
+              const reason = mediaError ? `Audio playback failed (media error ${mediaError.code}).` : 'Audio playback failed.';
+              setVoiceStatus(reason);
+              resolve(false);
+            };
+            audio.play().catch((playError) => {
+              clearAudioProgressTimer();
+              setVoiceStatus(playError?.name === 'NotAllowedError'
+                ? 'Chrome blocked playback. Press Play again to allow audio.'
+                : `Browser could not play the generated audio: ${playError?.message || 'unknown playback error'}`);
+              resolve(false);
+            });
           });
         };
 
@@ -2124,11 +2136,43 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
                     </div>
 
                     {currentDiag.audioScript && (
-                      <AudioPlayerBar
-                        text={currentDiag.audioScript}
-                        title="Listening Audio Clip"
-                        subtitle="Multi-Accent Studio Audio"
-                      />
+                      <div className="space-y-3">
+                        <div className="rounded-2xl border border-[#CA8BF6]/40 bg-[#CA8BF6]/10 p-4 space-y-2.5">
+                          <div className="flex items-center justify-between gap-3">
+                            <div>
+                              <p className="text-xs font-bold text-[#212531]">Enable natural listening audio</p>
+                              <p className="text-[11px] text-[#212531]/65">Enter your ElevenLabs API key here to play the placement-test recordings.</p>
+                            </div>
+                            <span className="shrink-0 text-[10px] font-bold text-[#A855F7]">{elevenLabsKey.trim() ? 'KEY ADDED' : 'KEY NEEDED'}</span>
+                          </div>
+                          <input
+                            type="password"
+                            value={elevenLabsKey}
+                            onChange={(e) => { setElevenLabsKey(e.target.value); setVoiceStatus('Key entered. Ready to test.'); }}
+                            placeholder="Paste your ElevenLabs API key here"
+                            autoComplete="off"
+                            spellCheck={false}
+                            className="w-full rounded-xl border border-[#212531]/15 bg-white px-3.5 py-2.5 text-xs text-[#212531] placeholder:text-[#212531]/40 focus:outline-none focus:border-[#A855F7]"
+                          />
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[10px] text-[#212531]/65" aria-live="polite">{voiceStatus}</span>
+                            <button
+                              type="button"
+                              disabled={!elevenLabsKey.trim() || isLoadingAudio || isSpeakingAudio}
+                              onClick={() => playNaturalVoice('Hello! This is a quick audio test for your PTE placement test. The recording should sound clear, relaxed, and natural.')}
+                              className="rounded-full bg-[#212531] px-4 py-2 text-[10px] font-bold text-white disabled:opacity-40"
+                            >
+                              Test voice
+                            </button>
+                          </div>
+                          <p className="text-[10px] leading-relaxed text-[#212531]/50">For this temporary demo, the key is sent directly from your browser. Use a temporary restricted key and revoke it after testing.</p>
+                        </div>
+                        <AudioPlayerBar
+                          text={currentDiag.audioScript}
+                          title="Listening Audio Clip"
+                          subtitle="ElevenLabs Natural Voice"
+                        />
+                      </div>
                     )}
 
                     <p className="text-base sm:text-lg font-semibold text-[#212531] whitespace-pre-line leading-relaxed">
