@@ -47,88 +47,165 @@
     const { useState, useEffect, useRef } = React;
 
     // ============================================================================
-    // COOKIE & LOCAL STORAGE PERSISTENCE ENGINE (SURVIVES PAGE RELOADS)
+    // COOKIE & LOCALSTORAGE SESSION PERSISTENCE HELPERS
     // ============================================================================
-    const STORAGE_KEY = 'pte_studio_session_v3';
-
-    function setCookie(name, value, days = 90) {
-      try {
-        const expires = new Date(Date.now() + days * 864e5).toUTCString();
-        document.cookie = `${name}=${encodeURIComponent(value)}; expires=${expires}; path=/; SameSite=Lax`;
-      } catch (e) {}
-    }
-
-    function getCookie(name) {
-      try {
-        const match = document.cookie.match(new RegExp('(?:^|; )' + name.replace(/([.$?*|{}()[\]\\/+^])/g, '\\$1') + '=([^;]*)'));
-        return match ? decodeURIComponent(match[1]) : null;
-      } catch (e) {
-        return null;
-      }
-    }
+    const SESSION_STORAGE_KEY = 'pte_studio_session_v3';
+    const COOKIE_NAME = 'pte_studio_state';
 
     function saveSessionState(stateObj) {
       try {
         const serialized = JSON.stringify(stateObj);
-        localStorage.setItem(STORAGE_KEY, serialized);
-        // Also mirror compact checkpoint in browser cookie for reload resilience
-        const compactCookie = JSON.stringify({
+        localStorage.setItem(SESSION_STORAGE_KEY, serialized);
+        const compact = JSON.stringify({
           onboarded: stateObj.onboarded,
+          onboardingStep: stateObj.onboardingStep,
           studentName: stateObj.studentName,
           estimatedScore: stateObj.estimatedScore,
           selectedGoal: stateObj.selectedGoal,
           testDate: stateObj.testDate,
           completedOverviewIds: stateObj.completedOverviewIds,
           completedStage2Videos: stateObj.completedStage2Videos,
+          stage2TypeCursor: stateObj.stage2TypeCursor,
           stage2UnlockedManual: stateObj.stage2UnlockedManual,
+          seenQuestionIds: stateObj.seenQuestionIds,
         });
-        setCookie('pte_studio_ckpt', compactCookie, 90);
+        document.cookie = `${COOKIE_NAME}=${encodeURIComponent(compact)}; path=/; max-age=2592000; SameSite=Lax`;
       } catch (e) {}
     }
 
     function loadSessionState() {
       try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) return JSON.parse(raw);
-        const cookieRaw = getCookie('pte_studio_ckpt');
-        if (cookieRaw) return JSON.parse(cookieRaw);
+        const ls = localStorage.getItem(SESSION_STORAGE_KEY);
+        if (ls) return JSON.parse(ls);
+        const match = document.cookie.match(new RegExp('(^| )' + COOKIE_NAME + '=([^;]+)'));
+        if (match) return JSON.parse(decodeURIComponent(match[2]));
       } catch (e) {}
       return null;
     }
 
     // ============================================================================
-    // INLINE SVG ICONS (ZERO EXTERNAL ICON DEPENDENCY FOR INSTANT LOAD)
+    // LIGHTWEIGHT INLINE SVG ICON COMPONENT
     // ============================================================================
-    const Icon = ({ name, className = 'w-4 h-4' }) => {
-      const icons = {
+    function Icon({ name, className = 'w-4 h-4' }) {
+      const paths = {
         play: <polygon points="5 3 19 12 5 21 5 3" fill="currentColor" />,
         square: <rect x="4" y="4" width="16" height="16" rx="2" fill="currentColor" />,
-        send: <><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></>,
-        volume: <><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" /><path d="M15.54 8.46a5 5 0 0 1 0 7.07" /><path d="M19.07 4.93a10 10 0 0 1 0 14.14" /></>,
-        mic: <><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="23" /><line x1="8" y1="23" x2="16" y2="23" /></>,
-        checkCircle: <><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" /></>,
-        xCircle: <><circle cx="12" cy="12" r="10" /><line x1="15" y1="9" x2="9" y2="15" /><line x1="9" y1="9" x2="15" y2="15" /></>,
-        clock: <><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></>,
-        sparkles: <><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" /></>,
-        book: <><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" /><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" /></>,
-        chart: <><line x1="18" y1="20" x2="18" y2="10" /><line x1="12" y1="20" x2="12" y2="4" /><line x1="6" y1="20" x2="6" y2="14" /></>,
+        rotate: (
+          <>
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+          </>
+        ),
+        send: (
+          <>
+            <line x1="22" y1="2" x2="11" y2="13" />
+            <polygon points="22 2 15 22 11 13 2 9 22 2" />
+          </>
+        ),
+        volume: (
+          <>
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+          </>
+        ),
+        mic: (
+          <>
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+            <line x1="12" y1="19" x2="12" y2="22" />
+          </>
+        ),
+        checkCircle: (
+          <>
+            <circle cx="12" cy="12" r="10" />
+            <path d="m9 12 2 2 4-4" />
+          </>
+        ),
+        xCircle: (
+          <>
+            <circle cx="12" cy="12" r="10" />
+            <path d="m15 9-6 6" />
+            <path d="m9 9 6 6" />
+          </>
+        ),
+        clock: (
+          <>
+            <circle cx="12" cy="12" r="10" />
+            <polyline points="12 6 12 12 16 14" />
+          </>
+        ),
+        sparkles: (
+          <>
+            <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z" />
+          </>
+        ),
+        book: (
+          <>
+            <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
+            <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+          </>
+        ),
+        chart: (
+          <>
+            <line x1="18" y1="20" x2="18" y2="10" />
+            <line x1="12" y1="20" x2="12" y2="4" />
+            <line x1="6" y1="20" x2="6" y2="14" />
+          </>
+        ),
         chat: <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />,
-        lock: <><rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></>,
-        unlock: <><rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 9.9-1" /></>,
+        lock: (
+          <>
+            <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+          </>
+        ),
+        unlock: (
+          <>
+            <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+            <path d="M7 11V7a5 5 0 0 1 9.9-1" />
+          </>
+        ),
         chevronRight: <polyline points="9 18 15 12 9 6" />,
         chevronLeft: <polyline points="15 18 9 12 15 6" />,
-        arrowUp: <><line x1="12" y1="19" x2="12" y2="5" /><polyline points="5 12 12 5 19 12" /></>,
-        arrowDown: <><line x1="12" y1="5" x2="12" y2="19" /><polyline points="19 12 12 19 5 12" /></>,
-        calendar: <><rect x="3" y="4" width="18" height="18" rx="2" ry="2" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" /></>,
+        arrowUp: (
+          <>
+            <line x1="12" y1="19" x2="12" y2="5" />
+            <polyline points="5 12 12 5 19 12" />
+          </>
+        ),
+        arrowDown: (
+          <>
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <polyline points="19 12 12 19 5 12" />
+          </>
+        ),
+        calendar: (
+          <>
+            <rect width="18" height="18" x="3" y="4" rx="2" ry="2" />
+            <line x1="16" y1="2" x2="16" y2="6" />
+            <line x1="8" y1="2" x2="8" y2="6" />
+            <line x1="3" y1="10" x2="21" y2="10" />
+          </>
+        ),
         check: <polyline points="20 6 9 17 4 12" />,
-        rotate: <><polyline points="1 4 1 10 7 10" /><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" /></>,
       };
+
       return (
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
-          {icons[name]}
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className={className}
+        >
+          {paths[name] || null}
         </svg>
       );
-    };
+    }
 
     // ============================================================================
     // OFFICIAL PTE QUESTION TYPES, TIME RULES & CURRICULUM METADATA
@@ -172,9 +249,6 @@
       { id: 'superior', label: 'Superior', range: '88 – 90', min: 88, max: 90, badge: '20 Points Maximum / Near-Native Mastery' },
     ];
 
-    // ============================================================================
-    // 10-QUESTION MULTI-SKILL PLACEMENT DIAGNOSTIC
-    // ============================================================================
     const PLACEMENT_QUESTIONS = [
       {
         id: 'diag-1',
@@ -286,9 +360,10 @@
     ];
 
     // ============================================================================
-    // LOCALIZED NON-REPEATING QUESTION BANK (INSTANT LOAD, ZERO LATENCY)
+    // LOCALIZED NON-REPEATING QUESTION BANK (EXPANDED VARIETY, ZERO REPEATS)
     // ============================================================================
     const QUESTION_BANK = [
+      // --- STAGE 1: EASY FOUNDATIONAL QUESTIONS (DAYS 1-2) ---
       {
         id: 'q-asq-1',
         typeId: 'ASQ',
@@ -336,6 +411,21 @@
         ],
       },
       {
+        id: 'q-asq-4',
+        typeId: 'ASQ',
+        stage: 1,
+        difficulty: 'easy',
+        mode: 'speaking',
+        prompt: 'Listen to the question and give a short, direct answer (1–3 words).',
+        audioText: 'Which organ in the human body pumps blood through the circulatory system?',
+        modelAnswer: 'Heart',
+        acceptableAnswers: ['heart', 'the heart'],
+        stepByStep: [
+          'Listen for "organ", "pumps blood", "circulatory system".',
+          'Answer directly: "The heart" or "Heart".',
+        ],
+      },
+      {
         id: 'q-mcqs-r-1',
         typeId: 'MCQ_S_R',
         stage: 1,
@@ -363,6 +453,33 @@
         ],
       },
       {
+        id: 'q-mcqs-r-2',
+        typeId: 'MCQ_S_R',
+        stage: 1,
+        difficulty: 'easy',
+        mode: 'mcq_single',
+        passage:
+          'Dendrochronology allows climatologists to reconstruct centuries of regional rainfall patterns by measuring the width of annual growth rings in ancient trees. Wider rings typically correspond to wet, favorable growing seasons, whereas narrow, tightly spaced rings indicate prolonged droughts or unseasonably cold temperatures.',
+        prompt: 'What do narrow growth rings in ancient trees most commonly signify?',
+        options: [
+          'Periods of heavy monsoon rainfall',
+          'Extended drought or unusually cold conditions',
+          'Rapid soil mineral enrichment',
+          'Frequent forest fires during spring',
+        ],
+        correctIndex: 1,
+        whyWrongMap: {
+          0: 'Wet seasons produce wider rings, not narrow ones.',
+          2: 'Soil mineral enrichment is not mentioned in the passage.',
+          3: 'Forest fires are not discussed in the text.',
+        },
+        stepByStep: [
+          'Locate the keyword "narrow" in the final sentence.',
+          'Read directly after: "narrow, tightly spaced rings indicate prolonged droughts or unseasonably cold temperatures."',
+          'Select Option B immediately.',
+        ],
+      },
+      {
         id: 'q-smw-1',
         typeId: 'SMW',
         stage: 1,
@@ -381,6 +498,27 @@
         stepByStep: [
           'Listen for the collocation preceding the beep: "Earth’s magnetic ___".',
           'Select "field" immediately when the audio ends to save Listening time.',
+        ],
+      },
+      {
+        id: 'q-smw-2',
+        typeId: 'SMW',
+        stage: 1,
+        difficulty: 'easy',
+        mode: 'mcq_single',
+        audioText:
+          'Because lithium-ion batteries gradually lose capacity after hundreds of charging cycles, engineers are developing solid-state alternatives that offer faster charging speeds and a significantly longer [BEEP].',
+        prompt: 'Select the missing word or phrase that completes the recording:',
+        options: ['lifespan', 'weight', 'voltage drop', 'manufacturing delay'],
+        correctIndex: 0,
+        whyWrongMap: {
+          1: 'Longer weight is ungrammatical and contradicts battery improvement.',
+          2: 'Voltage drop is a defect, whereas the sentence highlights a positive benefit.',
+          3: 'Manufacturing delay contradicts the advantages listed.',
+        },
+        stepByStep: [
+          'Notice the parallel positive comparison: "faster charging speeds and a significantly longer ___".',
+          'Choose "lifespan" as the logical contrast to losing capacity over cycles.',
         ],
       },
       {
@@ -403,6 +541,34 @@
           'Avoid guessing—wrong clicks carry negative marking in Highlight Incorrect Words.',
         ],
       },
+      {
+        id: 'q-mcqs-l-1',
+        typeId: 'MCQ_S_L',
+        stage: 1,
+        difficulty: 'easy',
+        mode: 'mcq_single',
+        audioText:
+          'Although deep-ocean hydrothermal vents exist in complete darkness without sunlight for photosynthesis, thriving ecosystems of giant tube worms and blind crabs survive there by relying on chemosynthetic bacteria that convert dissolved hydrogen sulfide into organic energy.',
+        prompt: 'How do organisms near deep-ocean hydrothermal vents obtain energy without sunlight?',
+        options: [
+          'Through bacteria that convert hydrogen sulfide into energy',
+          'By migrating to shallow sunlit waters at night',
+          'By absorbing infrared radiation from lava flows',
+          'Through bioluminescent algae growing on crab shells',
+        ],
+        correctIndex: 0,
+        whyWrongMap: {
+          1: 'Deep-ocean vent species do not migrate to shallow waters.',
+          2: 'Infrared radiation is not mentioned.',
+          3: 'Algae require sunlight; the speaker specifies chemosynthetic bacteria.',
+        },
+        stepByStep: [
+          'Listen for the mechanism following "survive there by relying on...".',
+          'Match "chemosynthetic bacteria that convert dissolved hydrogen sulfide" to Option A.',
+        ],
+      },
+
+      // --- STAGE 2: ALL 22 CORE TASK TYPES ---
       {
         id: 'q-mcqm-r-1',
         typeId: 'MCQ_M_R',
@@ -608,26 +774,6 @@
     ];
 
     // ============================================================================
-    // LOCALIZED INSTANT AI COACH KNOWLEDGE ENGINE (ZERO EXTERNAL API DELAY)
-    // ============================================================================
-    function generateLocalizedCoachReply(promptText, ctx) {
-      const q = promptText.toLowerCase();
-      if (q.includes('time') || q.includes('pace') || q.includes('minute') || q.includes('second')) {
-        return `Here are your official PTE pacing targets for ${ctx.goalLabel} (${ctx.goalRange}):\n• Speaking: Read Aloud (30–40s prep/speak), Repeat Sentence (max 15s), Describe Image (25s prep / 40s speak), Retell Lecture (10s prep / 40s speak), ASQ (max 10s), Summarize Group Discussion (10s prep / 120s speak), Respond to a Situation (10s prep / 40s speak).\n• Writing: Summarize Written Text (10m total, finish 2m early), Write Essay (20m total, finish 2m early).\n• Reading & Listening: FIB Dropdown (2–2.5m), Reorder Paragraphs (1.5–2m), FIB Drag & Drop (1.5–2m), WFD (~1–1.5m each).`;
-      }
-      if (q.includes('score') || q.includes('predict') || q.includes('goal') || q.includes('target')) {
-        return `Your current predicted score is ${ctx.predictedScore}/90 (Baseline: ${ctx.baselineScore}/90), and your goal is ${ctx.goalLabel} (${ctx.goalRange}) by ${ctx.testDate} (${ctx.daysLeft} days left). Focus heavily on Read Aloud, Repeat Sentence, Reading FIB, and Write From Dictation—they contribute over 70% of your cross-module points.`;
-      }
-      if (q.includes('speak') || q.includes('fluency') || q.includes('pronunciation') || q.includes('mic')) {
-        return `For Speaking tasks, Pearson's AI prioritizes Oral Fluency and Pronunciation. Never pause for more than 2–3 seconds (the mic auto-closes after 3s of silence), avoid self-correcting mid-sentence, and speak at a steady, natural rhythm.`;
-      }
-      if (q.includes('stage') || q.includes('next') || q.includes('plan') || q.includes('flow')) {
-        return `You are currently in Stage ${ctx.stage} (${ctx.stage === 1 ? 'Days 1–2 Exam Overview & Easy Foundational Practice' : 'Full 22-Task Mastery'}). Watch your recommended lesson card above or complete the next practice item to keep advancing seamlessly!`;
-      }
-      return `Great question, ${ctx.studentName}! You're building toward ${ctx.goalLabel} (${ctx.goalRange}) with ${ctx.daysLeft} days before your exam. Continue with your active lesson or timed question above—every completed item updates your predictive score report automatically.`;
-    }
-
-    // ============================================================================
     // MAIN APPLICATION COMPONENT
     // ============================================================================
     function App() {
@@ -658,10 +804,7 @@
       const [videoUrls, setVideoUrls] = useState(saved?.videoUrls ?? {});
       const [playingVideoModal, setPlayingVideoModal] = useState(null);
 
-      // --- LOCALIZED VOICE & ELEVENLABS STATE ---
-      const [elevenLabsKey, setElevenLabsKey] = useState(saved?.elevenLabsKey ?? '');
-      const [elevenLabsVoiceId, setElevenLabsVoiceId] = useState(saved?.elevenLabsVoiceId ?? '21m00Tcm4TlvDq8ikWAM');
-      const [voiceStatus, setVoiceStatus] = useState('Instant Neural Voice Ready');
+      // --- NATURAL NEURAL AUDIO STATE ---
       const [isSpeakingAudio, setIsSpeakingAudio] = useState(false);
       const audioRef = useRef(null);
       const speechLockRef = useRef(false);
@@ -669,6 +812,7 @@
       // --- CONVERSATIONAL COACH & PRACTICE SIMULATOR STATE ---
       const [messages, setMessages] = useState(saved?.messages ?? []);
       const [chatInput, setChatInput] = useState('');
+      const [isChatLoading, setIsChatLoading] = useState(false);
       const [seenQuestionIds, setSeenQuestionIds] = useState(saved?.seenQuestionIds ?? []);
       const [activePractice, setActivePractice] = useState(saved?.activePractice ?? null);
       const [prepCountdown, setPrepCountdown] = useState(saved?.activePractice ? 0 : 5);
@@ -726,177 +870,14 @@
       );
 
       // ============================================================================
-      // AUTO-SAVE COMPLETE STUDY FLOW TO COOKIES & LOCALSTORAGE ON EVERY CHANGE
-      // ============================================================================
-      useEffect(() => {
-        saveSessionState({
-          onboarded,
-          onboardingStep,
-          studentName,
-          diagIndex,
-          diagAnswers,
-          estimatedScore,
-          selectedGoal,
-          testDate,
-          activeTab,
-          completedOverviewIds,
-          completedStage2Videos,
-          stage2TypeCursor,
-          stage2UnlockedManual,
-          videoUrls,
-          elevenLabsKey,
-          elevenLabsVoiceId,
-          messages,
-          seenQuestionIds,
-          activePractice,
-          elapsedSeconds,
-          practiceHistory,
-        });
-      }, [
-        onboarded,
-        onboardingStep,
-        studentName,
-        diagIndex,
-        diagAnswers,
-        estimatedScore,
-        selectedGoal,
-        testDate,
-        activeTab,
-        completedOverviewIds,
-        completedStage2Videos,
-        stage2TypeCursor,
-        stage2UnlockedManual,
-        videoUrls,
-        elevenLabsKey,
-        elevenLabsVoiceId,
-        messages,
-        seenQuestionIds,
-        activePractice,
-        elapsedSeconds,
-        practiceHistory,
-      ]);
-
-      // ============================================================================
-      // INSTANT LOCALIZED VOICE ENGINE (ZERO NETWORK DELAY + OPTIONAL ELEVENLABS)
-      // ============================================================================
-      const stopAllAudio = () => {
-        speechLockRef.current = false;
-        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-          try {
-            window.speechSynthesis.cancel();
-          } catch (e) {}
-        }
-        if (audioRef.current) {
-          try {
-            audioRef.current.pause();
-            audioRef.current.src = '';
-          } catch (e) {}
-          audioRef.current = null;
-        }
-        setIsSpeakingAudio(false);
-      };
-
-      const playExamBeep = () => {
-        try {
-          const AudioCtx = window.AudioContext || window.webkitAudioContext;
-          if (!AudioCtx) return;
-          const ctx = new AudioCtx();
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.type = 'sine';
-          osc.frequency.setValueAtTime(1000, ctx.currentTime);
-          gain.gain.setValueAtTime(0.22, ctx.currentTime);
-          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.start();
-          osc.stop(ctx.currentTime + 0.36);
-        } catch (e) {}
-      };
-
-      const playNaturalVoice = async (text, isVerificationTest = false) => {
-        if (!text) return;
-        stopAllAudio();
-        speechLockRef.current = true;
-        setIsSpeakingAudio(true);
-
-        const hasEndingBeep = /\[BEEP\]/i.test(text);
-        const cleanText = text.replace(/\[BEEP\]/gi, '').trim();
-
-        const finishPlayback = () => {
-          if (hasEndingBeep && speechLockRef.current) {
-            playExamBeep();
-          }
-          speechLockRef.current = false;
-          setIsSpeakingAudio(false);
-        };
-
-        // Direct ElevenLabs API only when user supplies their key
-        if (elevenLabsKey.trim().length > 10) {
-          try {
-            setVoiceStatus('Streaming ElevenLabs...');
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 4500);
-            const res = await fetch(
-              `https://api.elevenlabs.io/v1/text-to-speech/${elevenLabsVoiceId.trim() || '21m00Tcm4TlvDq8ikWAM'}`,
-              {
-                method: 'POST',
-                headers: {
-                  'xi-api-key': elevenLabsKey.trim(),
-                  'Content-Type': 'application/json',
-                  Accept: 'audio/mpeg',
-                },
-                body: JSON.stringify({
-                  text: cleanText,
-                  model_id: 'eleven_turbo_v2_5',
-                  voice_settings: { stability: 0.55, similarity_boost: 0.8 },
-                }),
-                signal: controller.signal,
-              }
-            );
-            clearTimeout(timeoutId);
-            if (!res.ok) throw new Error('ElevenLabs error');
-            const blob = await res.blob();
-            if (!speechLockRef.current) return;
-            const url = URL.createObjectURL(blob);
-            const audio = new Audio(url);
-            audioRef.current = audio;
-            setVoiceStatus('ElevenLabs Connected');
-            audio.onended = finishPlayback;
-            audio.onerror = finishPlayback;
-            await audio.play();
-            return;
-          } catch (e) {
-            setVoiceStatus('Instant Neural Voice Active');
-          }
-        }
-
-        // Instant localized neural speech synthesis (<30ms startup)
-        if (typeof window !== 'undefined' && 'speechSynthesis' in window && speechLockRef.current) {
-          const utter = new SpeechSynthesisUtterance(cleanText);
-          const voices = window.speechSynthesis.getVoices();
-          const preferred =
-            voices.find((v) => /Google US English|Aria|Jenny|Samantha|Daniel|Natural/i.test(v.name)) ||
-            voices.find((v) => v.lang.startsWith('en'));
-          if (preferred) utter.voice = preferred;
-          utter.rate = 0.96;
-          utter.pitch = 1.02;
-          utter.onend = finishPlayback;
-          utter.onerror = finishPlayback;
-          setVoiceStatus(isVerificationTest ? 'Neural Voice Verified' : 'Instant Neural Voice Ready');
-          window.speechSynthesis.speak(utter);
-        } else {
-          finishPlayback();
-        }
-      };
-
-      // ============================================================================
-      // 5-SECOND COUNTDOWN & AUTOMATIC TASK TIMER EFFECTS
+      // 5-SECOND COUNTDOWN, TASK TIMER & MICROPHONE CAPTURE HANDLERS
       // ============================================================================
       useEffect(() => {
         if (!activePractice || activePractice.submitted) return;
         if (prepCountdown > 0) {
-          const timer = setTimeout(() => setPrepCountdown((c) => c - 1), 1000);
+          const timer = setTimeout(() => {
+            setPrepCountdown((c) => c - 1);
+          }, 1000);
           return () => clearTimeout(timer);
         } else if (!activePractice.isCounting) {
           setActivePractice((prev) => (prev ? { ...prev, isCounting: true } : prev));
@@ -905,58 +886,24 @@
 
       useEffect(() => {
         if (!activePractice || !activePractice.isCounting || activePractice.submitted) return;
-        const interval = setInterval(() => setElapsedSeconds((s) => s + 1), 1000);
+        const interval = setInterval(() => {
+          setElapsedSeconds((s) => s + 1);
+        }, 1000);
         return () => clearInterval(interval);
       }, [activePractice]);
 
       useEffect(() => {
         if (recordingStatus !== 'recording') return;
-        const interval = setInterval(() => setRecordingSeconds((s) => s + 1), 1000);
+        const interval = setInterval(() => {
+          setRecordingSeconds((s) => s + 1);
+        }, 1000);
         return () => clearInterval(interval);
       }, [recordingStatus]);
 
       useEffect(() => {
-        return () => {
-          stopAllAudio();
-          if (recognitionRef.current) {
-            try {
-              recognitionRef.current.stop();
-            } catch (e) {}
-          }
-        };
+        return () => stopAllAudio();
       }, []);
 
-      // ============================================================================
-      // INSTANT LOCALIZED AI COACH CHAT HANDLER
-      // ============================================================================
-      const handleSendChat = (e) => {
-        e.preventDefault();
-        const trimmed = chatInput.trim();
-        if (!trimmed) return;
-        setChatInput('');
-
-        const userMsg = { id: `u-${Date.now()}`, sender: 'user', text: trimmed };
-        const replyText = generateLocalizedCoachReply(trimmed, {
-          studentName,
-          predictedScore: predictedExamScore,
-          baselineScore: estimatedScore,
-          goalLabel: goalObj.label,
-          goalRange: goalObj.range,
-          testDate,
-          daysLeft: daysUntilExam,
-          stage: currentStage,
-        });
-
-        setMessages((prev) => [
-          ...prev,
-          userMsg,
-          { id: `a-${Date.now() + 1}`, sender: 'ai', text: replyText },
-        ]);
-      };
-
-      // ============================================================================
-      // MICROPHONE RECORDING WITH REAL-TIME SPEECH RECOGNITION TRANSCRIPTION
-      // ============================================================================
       const startRecording = async () => {
         stopAllAudio();
         setRecordingSeconds(0);
@@ -969,7 +916,6 @@
           setActivePractice((curr) => (curr ? { ...curr, isCounting: true } : curr));
         }
 
-        // Start Web Speech API Recognition to capture the exact spoken words
         const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
         if (SpeechRecognition) {
           try {
@@ -988,12 +934,9 @@
                   interimChunk += transcriptPiece;
                 }
               }
-              if (finalChunk) {
-                setSpokenTranscript((prev) => (prev + ' ' + finalChunk).trim());
-              }
+              if (finalChunk) setSpokenTranscript((prev) => (prev + ' ' + finalChunk).trim());
               setInterimTranscript(interimChunk);
             };
-            recognition.onerror = () => {};
             recognitionRef.current = recognition;
             recognition.start();
           } catch (e) {}
@@ -1036,25 +979,401 @@
         setRecordingStatus('recorded');
       };
 
+      const handleCalculateDiagnostic = () => {
+        let correctCount = 0;
+        PLACEMENT_QUESTIONS.forEach((q, idx) => {
+          if (diagAnswers[idx] === q.answer) correctCount += 1;
+        });
+        const calculated = Math.min(89, Math.max(42, Math.round(42 + (correctCount / PLACEMENT_QUESTIONS.length) * 46)));
+        setEstimatedScore(calculated);
+        if (calculated >= 76) setSelectedGoal('superior');
+        else if (calculated >= 58) setSelectedGoal('proficient');
+        else setSelectedGoal('competent');
+        setOnboardingStep(2);
+      };
+
+      const handleLaunchStudyStudio = () => {
+        stopAllAudio();
+        setOnboarded(true);
+        const firstVideo = STAGE_1_OVERVIEW_VIDEOS[0];
+
+        setMessages([
+          {
+            id: 'welcome-hero',
+            sender: 'ai',
+            isWelcomeHero: true,
+            text: `Welcome to your personalized PTE Study Studio, ${studentName}! Your diagnostic baseline is ${estimatedScore}/90, and your ${goalObj.label} (${goalObj.range}) target is set for ${testDate} (${daysUntilExam} days remaining).`,
+          },
+          {
+            id: 'step-1-turn',
+            sender: 'ai',
+            text: 'Let’s begin Stage 1 (Days 1–2 Foundation). First, watch your opening Exam Overview lesson below, or jump directly into a calibrated easy foundational practice item.',
+            suggestedVideo: {
+              id: firstVideo.id,
+              title: firstVideo.title,
+              duration: firstVideo.duration,
+              stageLabel: 'Stage 1 • Exam Overview (1/5)',
+              summary: firstVideo.summary,
+            },
+            offerPracticeAfter: true,
+          },
+        ]);
+      };
+
+      const handleResetProgress = () => {
+        stopAllAudio();
+        localStorage.removeItem(SESSION_STORAGE_KEY);
+        document.cookie = `${COOKIE_NAME}=; path=/; max-age=0`;
+        setOnboarded(false);
+        setOnboardingStep(1);
+        setDiagIndex(0);
+        setDiagAnswers({});
+        setCompletedOverviewIds([]);
+        setCompletedStage2Videos([]);
+        setStage2TypeCursor(0);
+        setStage2UnlockedManual(false);
+        setSeenQuestionIds([]);
+        setMessages([]);
+        setActivePractice(null);
+        setPracticeHistory([]);
+      };
+
+      const pcmToWavUrl = (base64Pcm, sampleRate = 24000) => {
+        const binaryStr = atob(base64Pcm);
+        const pcmLength = binaryStr.length;
+        const buffer = new ArrayBuffer(44 + pcmLength);
+        const view = new DataView(buffer);
+        const writeString = (offset, str) => {
+          for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+        };
+        writeString(0, 'RIFF');
+        view.setUint32(4, 36 + pcmLength, true);
+        writeString(8, 'WAVE');
+        writeString(12, 'fmt ');
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true);
+        view.setUint16(22, 1, true);
+        view.setUint32(24, sampleRate, true);
+        view.setUint32(28, sampleRate * 2, true);
+        view.setUint16(32, 2, true);
+        view.setUint16(34, 16, true);
+        writeString(36, 'data');
+        view.setUint32(40, pcmLength, true);
+        const bytes = new Uint8Array(buffer, 44);
+        for (let i = 0; i < pcmLength; i++) bytes[i] = binaryStr.charCodeAt(i);
+        return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
+      };
+
+      const playExamBeep = () => {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          const ctx = new AudioCtx();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(1000, ctx.currentTime);
+          gain.gain.setValueAtTime(0.22, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.36);
+        } catch (e) {}
+      };
+
+      const playNaturalVoice = async (text) => {
+        if (!text) return;
+        stopAllAudio();
+        speechLockRef.current = true;
+        setIsSpeakingAudio(true);
+
+        const hasEndingBeep = /\[BEEP\]/i.test(text);
+        const cleanText = text.replace(/\[BEEP\]/gi, '').trim();
+
+        const finishPlayback = () => {
+          if (hasEndingBeep && speechLockRef.current) {
+            playExamBeep();
+          }
+          speechLockRef.current = false;
+          setIsSpeakingAudio(false);
+        };
+
+        // 1. High-Fidelity Human Neural Voice via Gemini 2.5 Flash TTS
+        try {
+          const apiKey = '';
+          const ttsUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`;
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 5000);
+          const res = await fetch(ttsUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: `Read naturally in a warm, clear academic English voice: ${cleanText}` }] }],
+              generationConfig: {
+                responseModalities: ['AUDIO'],
+                speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Sulafat' } } },
+              },
+            }),
+            signal: controller.signal,
+          });
+          clearTimeout(timeoutId);
+          if (res.ok) {
+            const data = await res.json();
+            const inlineData = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+            if (inlineData?.data && speechLockRef.current) {
+              const wavUrl = pcmToWavUrl(inlineData.data, 24000);
+              const audio = new Audio(wavUrl);
+              audioRef.current = audio;
+              audio.onended = finishPlayback;
+              audio.onerror = finishPlayback;
+              await audio.play();
+              return;
+            }
+          }
+        } catch (e) {}
+
+        // 2. Instant Natural Browser Neural Fallback
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window && speechLockRef.current) {
+          const utter = new SpeechSynthesisUtterance(cleanText);
+          const voices = window.speechSynthesis.getVoices();
+          const preferred =
+            voices.find((v) => /Google US English|Aria|Jenny|Samantha|Daniel|Natural/i.test(v.name)) ||
+            voices.find((v) => v.lang.startsWith('en'));
+          if (preferred) utter.voice = preferred;
+          utter.rate = 0.96;
+          utter.pitch = 1.02;
+          utter.onend = finishPlayback;
+          utter.onerror = finishPlayback;
+          window.speechSynthesis.speak(utter);
+        } else {
+          finishPlayback();
+        }
+      };
+
       // ============================================================================
-      // NON-REPEATING QUESTION SELECTOR
+      // LIVE GEMINI AI CHAT + AUTOMATIC CONTINUATION OF STUDY FLOW
+      // ============================================================================
+      const buildAutomatedNextStepTurn = (
+        customIntroText = null,
+        overrideOverviewIds = completedOverviewIds,
+        overrideStage2Videos = completedStage2Videos,
+        overrideStage2Cursor = stage2TypeCursor
+      ) => {
+        const nowStage2 = overrideOverviewIds.length >= STAGE_1_OVERVIEW_VIDEOS.length || stage2UnlockedManual;
+        const effectiveStage = nowStage2 ? 2 : 1;
+
+        if (effectiveStage === 1) {
+          const nextOverview = STAGE_1_OVERVIEW_VIDEOS.find((v) => !overrideOverviewIds.includes(v.id));
+          const nextEasyQ = pickNextQuestion(1, null);
+          return {
+            id: `auto-step-${Date.now() + 2}`,
+            sender: 'ai',
+            isNextStepCard: true,
+            text:
+              customIntroText ||
+              `Continuing your Stage 1 (Days 1–2) flow: watch the next Exam Overview module (${overrideOverviewIds.length + 1}/5) or practice an easy foundational question:`,
+            suggestedVideo: nextOverview
+              ? {
+                  id: nextOverview.id,
+                  title: nextOverview.title,
+                  duration: nextOverview.duration,
+                  stageLabel: `Stage 1 • Overview Lesson (${overrideOverviewIds.length + 1}/5)`,
+                  summary: nextOverview.summary,
+                }
+              : null,
+            nextQuestionPreview: nextEasyQ,
+            offerPracticeAfter: true,
+          };
+        }
+
+        // Stage 2: Interface Intro -> Practice -> Task Req (if available) -> Tips & Techniques -> Next Type Interface
+        const targetType = PTE_QUESTION_TYPES[overrideStage2Cursor % PTE_QUESTION_TYPES.length];
+        const intVidId = `int-${targetType.id}`;
+        const reqVidId = `req-${targetType.id}`;
+        const tipsVidId = `tips-${targetType.id}`;
+
+        let videoToSuggest = null;
+        if (!overrideStage2Videos.includes(intVidId)) {
+          videoToSuggest = {
+            id: intVidId,
+            typeId: targetType.id,
+            videoRole: 'interface',
+            title: `${targetType.name} — Interface Introduction`,
+            duration: '03:15',
+            stageLabel: `Stage 2 • Step 1: ${targetType.skill} Interface`,
+            summary: `Watch the exam interface walkthrough for ${targetType.name} first, then complete a timed practice question.`,
+          };
+        } else if (targetType.hasTaskReq && !overrideStage2Videos.includes(reqVidId)) {
+          videoToSuggest = {
+            id: reqVidId,
+            typeId: targetType.id,
+            videoRole: 'task_req',
+            title: `${targetType.name} — Task Requirements & Scoring Criteria`,
+            duration: '04:40',
+            stageLabel: `Stage 2 • Step 2: ${targetType.skill} Task Requirements`,
+            summary: `Official scoring criteria, word/time limits, and form requirements for ${targetType.name} (${targetType.timeRule}).`,
+          };
+        } else {
+          videoToSuggest = {
+            id: tipsVidId,
+            typeId: targetType.id,
+            videoRole: 'tips',
+            title: `${targetType.name} — Tips & High-Score Techniques`,
+            duration: '06:10',
+            stageLabel: `Stage 2 • Step 3: ${targetType.skill} Tips & Techniques`,
+            summary: `Proven templates, elimination shortcuts, and time-saving tactics to master ${targetType.name}.`,
+          };
+        }
+
+        const nextStage2Q = pickNextQuestion(2, targetType.id);
+        return {
+          id: `auto-step-${Date.now() + 2}`,
+          sender: 'ai',
+          isNextStepCard: true,
+          text:
+            customIntroText ||
+            `Continuing your Stage 2 mastery flow for ${targetType.name} (${targetType.skill}):`,
+          suggestedVideo: videoToSuggest,
+          nextQuestionPreview: nextStage2Q,
+          offerPracticeAfter: true,
+        };
+      };
+
+      const handleSendChat = async (e) => {
+        e.preventDefault();
+        const trimmed = chatInput.trim();
+        if (!trimmed || isChatLoading) return;
+        setChatInput('');
+
+        const userMsg = { id: `u-${Date.now()}`, sender: 'user', text: trimmed };
+        setMessages((prev) => [...prev, userMsg]);
+        setIsChatLoading(true);
+
+        const systemPrompt = `You are the PTE Studio AI Coach helping ${studentName} prepare for the PTE Academic exam.
+Student Profile:
+- Current Baseline / Predicted Score: ${predictedExamScore}/90
+- Target Band: ${goalObj.label} (${goalObj.range})
+- Exam Date: ${testDate} (${daysUntilExam} days remaining)
+- Current Curriculum Stage: Stage ${currentStage} (${
+          currentStage === 1
+            ? 'Days 1–2 Exam Overview & Easy Foundational Practice'
+            : 'Stage 2 Full 22-Task Mastery (Interface Video -> Practice -> Task Requirements -> Tips & Techniques)'
+        })
+- Completed Overview Videos: ${completedOverviewIds.length}/5
+
+Official PTE Time Rules:
+- Read Aloud: 30-40s prep and 30-40s speak depending on text length.
+- Repeat Sentence: Start immediately after audio, max 15s.
+- Describe Image: 25s prep, 40s speak.
+- Retell Lecture: 10s prep after audio, 40s speak.
+- Answer Short Question: Almost no prep, max 10s.
+- Summarize Group Discussion: 10s prep, up to 2 minutes (120s) speak.
+- Respond to a Situation: 10s prep, 40s speak.
+- Summarize Written Text: 10 minutes (finish 2 mins early to check single-sentence 5-75 word rule).
+- Write Essay: 20 minutes (200-300 words, finish 2 mins early to proofread).
+- Reading FIB Dropdown: 2 to 2.5 minutes per item.
+- Reading MCQ Multiple: 30s to 1 minute max.
+- Reorder Paragraphs: 1.5 to 2 minutes max.
+- Reading FIB Drag & Drop: 1.5 to 2 minutes per item.
+- Reading MCQ Single: Final task (~1 minute).
+- Listening HCS / MCQ Single / SMW / HIW: Choose immediately after audio stops.
+- Listening FIB: ~30s checking spelling after recording stops.
+- Write From Dictation: ~1 to 1.5 minutes per item depending on remaining time.
+
+Answer the student's question directly, thoroughly, and clearly in a friendly coaching tone.`;
+
+        const apiKey = '';
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+
+        // Include recent conversation turns for live multi-turn AI context
+        const recentHistory = messages
+          .filter((m) => (m.sender === 'user' || m.sender === 'ai') && m.text)
+          .slice(-6)
+          .map((m) => ({
+            role: m.sender === 'user' ? 'user' : 'model',
+            parts: [{ text: m.text }],
+          }));
+        recentHistory.push({ role: 'user', parts: [{ text: trimmed }] });
+
+        const callGeminiWithRetry = async (retries = 3, delay = 1000) => {
+          for (let attempt = 0; attempt <= retries; attempt++) {
+            try {
+              const response = await fetch(apiUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  contents: recentHistory,
+                  systemInstruction: { parts: [{ text: systemPrompt }] },
+                }),
+              });
+              if (!response.ok) throw new Error(`HTTP ${response.status}`);
+              const data = await response.json();
+              const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+              if (!text) throw new Error('Empty AI candidate');
+              return text;
+            } catch (err) {
+              if (attempt === retries) throw err;
+              await new Promise((res) => setTimeout(res, delay * Math.pow(2, attempt)));
+            }
+          }
+        };
+
+        try {
+          const replyText = await callGeminiWithRetry();
+          const aiReplyMsg = {
+            id: `a-${Date.now()}`,
+            sender: 'ai',
+            text: replyText,
+          };
+
+          // Automatically append the continuation step if no active practice is currently open
+          if (!activePractice) {
+            const autoNextTurn = buildAutomatedNextStepTurn(
+              'Ready to keep going? Here is your next automated step in your study plan:'
+            );
+            setMessages((prev) => [...prev, aiReplyMsg, autoNextTurn]);
+          } else {
+            setMessages((prev) => [...prev, aiReplyMsg]);
+          }
+        } catch (err) {
+          const fallbackMsg = {
+            id: `a-${Date.now()}`,
+            sender: 'ai',
+            text: `Here is how that applies to your ${goalObj.label} (${goalObj.range}) target: focus on strict time management across Reading and Listening while keeping steady Oral Fluency in Speaking. Let’s continue your automated study path below:`,
+          };
+          if (!activePractice) {
+            const autoNextTurn = buildAutomatedNextStepTurn();
+            setMessages((prev) => [...prev, fallbackMsg, autoNextTurn]);
+          } else {
+            setMessages((prev) => [...prev, fallbackMsg]);
+          }
+        } finally {
+          setIsChatLoading(false);
+        }
+      };
+
+      // ============================================================================
+      // NON-REPEATING QUESTION SELECTOR (STRICT CYCLE TRACKING)
       // ============================================================================
       const pickNextQuestion = (forceStage = currentStage, specificTypeId = null) => {
         let pool = QUESTION_BANK.filter((q) => {
           if (specificTypeId) return q.typeId === specificTypeId;
-          return forceStage === 1 ? q.stage === 1 : true;
+          return forceStage === 1 ? q.stage === 1 : q.stage === 2;
         });
 
         if (pool.length === 0) pool = QUESTION_BANK;
 
         let unseen = pool.filter((q) => !seenQuestionIds.includes(q.id));
         if (unseen.length === 0) {
+          // Only reset the IDs belonging to this pool once every unique question in it has been completed
+          const poolIds = new Set(pool.map((q) => q.id));
+          setSeenQuestionIds((prev) => prev.filter((id) => !poolIds.has(id)));
           unseen = pool;
-          setSeenQuestionIds([]);
         }
 
         const chosen = unseen[Math.floor(Math.random() * unseen.length)];
-        setSeenQuestionIds((prev) => [...new Set([...prev, chosen.id])]);
+        setSeenQuestionIds((prev) => (prev.includes(chosen.id) ? prev : [...prev, chosen.id]));
         return chosen;
       };
 
@@ -1095,91 +1414,119 @@
       };
 
       // ============================================================================
-      // ONBOARDING & RESET HANDLERS
-      // ============================================================================
-      const handleCalculateDiagnostic = () => {
-        let correctCount = 0;
-        PLACEMENT_QUESTIONS.forEach((q, idx) => {
-          if (diagAnswers[idx] === q.answer) correctCount += 1;
-        });
-        const calculated = Math.min(89, Math.max(42, Math.round(42 + (correctCount / PLACEMENT_QUESTIONS.length) * 46)));
-        setEstimatedScore(calculated);
-        if (calculated >= 76) setSelectedGoal('superior');
-        else if (calculated >= 58) setSelectedGoal('proficient');
-        else setSelectedGoal('competent');
-        setOnboardingStep(2);
-      };
-
-      const handleLaunchStudyStudio = () => {
-        stopAllAudio();
-        setOnboarded(true);
-        const firstVideo = STAGE_1_OVERVIEW_VIDEOS[0];
-
-        setMessages([
-          {
-            id: 'welcome-hero',
-            sender: 'ai',
-            isWelcomeHero: true,
-            text: `Welcome to your personalized PTE Study Studio, ${studentName}! Your diagnostic baseline is ${estimatedScore}/90, and your ${goalObj.label} (${goalObj.range}) target is set for ${testDate} (${daysUntilExam} days remaining).`,
-          },
-          {
-            id: 'step-1-turn',
-            sender: 'ai',
-            text: 'Let’s begin Stage 1 (Days 1–2 Foundation). First, watch your opening Exam Overview lesson below, or jump directly into a calibrated foundational practice item.',
-            suggestedVideo: {
-              id: firstVideo.id,
-              title: firstVideo.title,
-              duration: firstVideo.duration,
-              stageLabel: 'Stage 1 • Exam Overview (1/5)',
-              summary: firstVideo.summary,
-            },
-            offerPracticeAfter: true,
-          },
-        ]);
-      };
-
-      const handleResetProgress = () => {
-        stopAllAudio();
-        localStorage.removeItem(STORAGE_KEY);
-        setCookie('pte_studio_ckpt', '', -1);
-        setOnboarded(false);
-        setOnboardingStep(1);
-        setDiagIndex(0);
-        setDiagAnswers({});
-        setCompletedOverviewIds([]);
-        setCompletedStage2Videos([]);
-        setStage2UnlockedManual(false);
-        setMessages([]);
-        setActivePractice(null);
-        setPracticeHistory([]);
-        setSeenQuestionIds([]);
-      };
-
-      // ============================================================================
-      // VIDEO COMPLETION & CONVERSATIONAL NEXT-STEP LOGIC
+      // VIDEO COMPLETION & STRICT TWO-STAGE PEDAGOGICAL FLOW
       // ============================================================================
       const handleCompleteVideo = (videoItem) => {
         setPlayingVideoModal(null);
 
         let updatedOverview = completedOverviewIds;
+        let updatedStage2Vids = completedStage2Videos;
+        let updatedCursor = stage2TypeCursor;
+
         if (videoItem.id.startsWith('ov-') && !completedOverviewIds.includes(videoItem.id)) {
           updatedOverview = [...completedOverviewIds, videoItem.id];
           setCompletedOverviewIds(updatedOverview);
         } else if (!completedStage2Videos.includes(videoItem.id)) {
-          setCompletedStage2Videos((prev) => [...prev, videoItem.id]);
+          updatedStage2Vids = [...completedStage2Videos, videoItem.id];
+          setCompletedStage2Videos(updatedStage2Vids);
         }
 
         const nowStage2 = updatedOverview.length >= STAGE_1_OVERVIEW_VIDEOS.length || stage2UnlockedManual;
-        const effectiveStage = nowStage2 ? 2 : 1;
-
-        const targetTypeId = videoItem.typeId || null;
-        const nextQuestion = pickNextQuestion(effectiveStage, targetTypeId);
-        const typeMeta = PTE_QUESTION_TYPES.find((t) => t.id === nextQuestion.typeId);
-
         const stageTransitionNotice =
           !isStage2Unlocked && nowStage2
             ? ' Congratulations! You completed all 5 Stage 1 Exam Overview lessons and unlocked Stage 2 (Full 22-Task Mastery).'
             : '';
+
+        // Stage 1: Watch Overview -> Practice an Easy Foundational Question
+        if (!nowStage2) {
+          const nextEasyQuestion = pickNextQuestion(1, null);
+          const typeMeta = PTE_QUESTION_TYPES.find((t) => t.id === nextEasyQuestion.typeId);
+
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `user-vid-${Date.now()}`,
+              sender: 'user',
+              text: `Completed lesson: "${videoItem.title}"`,
+            },
+            {
+              id: `ai-after-vid-${Date.now()}`,
+              sender: 'ai',
+              text: `Great job completing "${videoItem.title}"! Let’s practice an easy foundational ${typeMeta?.name} (${typeMeta?.skill}) question before your next Overview video.`,
+            },
+          ]);
+          launchPracticeQuestion(nextEasyQuestion);
+          return;
+        }
+
+        // Stage 2:
+        // - If student just watched Interface Intro -> launch Practice Question for that exact type
+        // - If student just watched Task Requirements (and Tips hasn't been watched) -> offer Tips & Techniques video next
+        // - If student just watched Tips & Techniques -> advance to next question type's Interface Intro
+        const currentType =
+          PTE_QUESTION_TYPES.find((t) => t.id === videoItem.typeId) ||
+          PTE_QUESTION_TYPES[updatedCursor % PTE_QUESTION_TYPES.length];
+
+        if (videoItem.id.startsWith('req-')) {
+          const tipsTurn = {
+            id: `ai-tips-${Date.now()}`,
+            sender: 'ai',
+            isNextStepCard: true,
+            text: `Now that you know the Task Requirements for ${currentType.name}, watch the Tips & High-Score Techniques lesson next:`,
+            suggestedVideo: {
+              id: `tips-${currentType.id}`,
+              typeId: currentType.id,
+              videoRole: 'tips',
+              title: `${currentType.name} — Tips & High-Score Techniques`,
+              duration: '06:10',
+              stageLabel: `Stage 2 • ${currentType.skill} Tips & Techniques`,
+              summary: `Proven templates, elimination shortcuts, and time-saving tactics for ${currentType.name}.`,
+            },
+            nextQuestionPreview: pickNextQuestion(2, currentType.id),
+            offerPracticeAfter: true,
+          };
+          setMessages((prev) => [
+            ...prev,
+            { id: `user-vid-${Date.now()}`, sender: 'user', text: `Completed lesson: "${videoItem.title}"` },
+            tipsTurn,
+          ]);
+          return;
+        }
+
+        if (videoItem.id.startsWith('tips-')) {
+          const nextIdx = (updatedCursor + 1) % PTE_QUESTION_TYPES.length;
+          updatedCursor = nextIdx;
+          setStage2TypeCursor(nextIdx);
+          const nextType = PTE_QUESTION_TYPES[nextIdx];
+
+          const nextInterfaceTurn = {
+            id: `ai-next-int-${Date.now()}`,
+            sender: 'ai',
+            isNextStepCard: true,
+            text: `Awesome work mastering ${currentType.name}! Let’s move to the next question type: watch the Interface Introduction for ${nextType.name} (${nextType.skill}) first:`,
+            suggestedVideo: {
+              id: `int-${nextType.id}`,
+              typeId: nextType.id,
+              videoRole: 'interface',
+              title: `${nextType.name} — Interface Introduction`,
+              duration: '03:15',
+              stageLabel: `Stage 2 • ${nextType.skill} Interface`,
+              summary: `Walkthrough of the Pearson exam screen, timers, and controls for ${nextType.name} before practicing.`,
+            },
+            nextQuestionPreview: pickNextQuestion(2, nextType.id),
+            offerPracticeAfter: true,
+          };
+          setMessages((prev) => [
+            ...prev,
+            { id: `user-vid-${Date.now()}`, sender: 'user', text: `Completed lesson: "${videoItem.title}"` },
+            nextInterfaceTurn,
+          ]);
+          return;
+        }
+
+        // Interface Intro completed (or Stage 1 just unlocked Stage 2) -> launch Practice Question for that question type
+        const nextQuestion = pickNextQuestion(2, currentType.id);
+        const typeMeta = PTE_QUESTION_TYPES.find((t) => t.id === nextQuestion.typeId) || currentType;
 
         setMessages((prev) => [
           ...prev,
@@ -1191,7 +1538,7 @@
           {
             id: `ai-after-vid-${Date.now()}`,
             sender: 'ai',
-            text: `Great job completing "${videoItem.title}"!${stageTransitionNotice} Now let's practice a timed ${typeMeta?.name} (${typeMeta?.skill}) question. A 5-second preparation countdown will start first.`,
+            text: `Great job completing "${videoItem.title}"!${stageTransitionNotice} Now let's practice a timed ${typeMeta.name} (${typeMeta.skill}) question.`,
           },
         ]);
 
@@ -1443,6 +1790,7 @@
             summary: nextOverview.summary,
           };
         } else {
+          // Stage 2: After practice, provide Task Requirements (if available) -> then Tips & Techniques -> then next type's Interface video
           const reqVidId = `req-${typeMeta.id}`;
           const tipsVidId = `tips-${typeMeta.id}`;
 
@@ -1450,6 +1798,7 @@
             followUpVideo = {
               id: reqVidId,
               typeId: typeMeta.id,
+              videoRole: 'task_req',
               title: `${typeMeta.name} — Task Requirements & Scoring Criteria`,
               duration: '04:40',
               stageLabel: `Stage 2 • ${typeMeta.skill} Task Requirements`,
@@ -1459,10 +1808,11 @@
             followUpVideo = {
               id: tipsVidId,
               typeId: typeMeta.id,
+              videoRole: 'tips',
               title: `${typeMeta.name} — Tips & High-Score Techniques`,
               duration: '06:10',
               stageLabel: `Stage 2 • ${typeMeta.skill} Tips & Techniques`,
-              summary: `Proven templates, elimination shortcuts, and time-saving tactics for ${typeMeta.name}.`,
+              summary: `Proven templates, elimination shortcuts, and time-saving tactics to improve your ${typeMeta.name} score.`,
             };
           } else {
             const nextIdx = (stage2TypeCursor + 1) % PTE_QUESTION_TYPES.length;
@@ -1471,10 +1821,11 @@
             followUpVideo = {
               id: `int-${nextStage2Type.id}`,
               typeId: nextStage2Type.id,
+              videoRole: 'interface',
               title: `${nextStage2Type.name} — Interface Introduction`,
               duration: '03:15',
               stageLabel: `Stage 2 • Next Module (${nextStage2Type.skill})`,
-              summary: `Walkthrough of the Pearson exam screen, timers, and controls for ${nextStage2Type.name} before your next practice.`,
+              summary: `Walkthrough of the Pearson exam screen, timers, and controls for ${nextStage2Type.name} before practicing.`,
             };
           }
         }
@@ -1921,50 +2272,16 @@
               })}
             </nav>
 
-            {/* Studio Voice & Session Persistence Info */}
-            <div className="mx-3.5 mt-auto mb-4 p-4 rounded-[26px] bg-[#F8F6F0] border border-[#212531]/10 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#212531]/70 flex items-center gap-1.5">
-                  <Icon name="volume" className="w-3.5 h-3.5 text-[#A855F7]" />
-                  AI Voice Engine
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    playNaturalVoice('Welcome to PTE Studio. Your audio coach is calibrated and ready.', true)
-                  }
-                  className="px-2.5 py-1 rounded-full bg-[#212531] text-[#CA8BF6] text-[10px] font-bold hover:opacity-90 cursor-pointer"
-                >
-                  Test Voice
-                </button>
-              </div>
-              <p className="text-[11px] text-[#212531]/60 truncate">{voiceStatus}</p>
-              <input
-                type="password"
-                value={elevenLabsKey}
-                onChange={(e) => setElevenLabsKey(e.target.value)}
-                placeholder="Optional ElevenLabs API Key..."
-                className="w-full px-3.5 py-1.5 rounded-full bg-white border border-[#212531]/15 text-xs text-[#212531] placeholder-[#212531]/40 focus:outline-none focus:border-[#CA8BF6]"
-              />
-              {elevenLabsKey.trim().length > 0 && (
-                <input
-                  type="text"
-                  value={elevenLabsVoiceId}
-                  onChange={(e) => setElevenLabsVoiceId(e.target.value)}
-                  placeholder="ElevenLabs Voice ID"
-                  className="w-full px-3.5 py-1.5 rounded-full bg-white border border-[#212531]/15 text-xs text-[#212531] focus:outline-none focus:border-[#CA8BF6]"
-                />
-              )}
-              <div className="pt-1 border-t border-[#212531]/10 flex items-center justify-between text-[11px] text-[#212531]/55">
-                <span>Progress auto-saved</span>
-                <button
-                  type="button"
-                  onClick={handleResetProgress}
-                  className="text-[#212531] font-semibold hover:underline cursor-pointer flex items-center gap-1"
-                >
-                  <Icon name="rotate" className="w-3 h-3" /> Reset
-                </button>
-              </div>
+            {/* Clean Session Reset Bar */}
+            <div className="mx-3.5 mt-auto mb-4 px-4 py-3 rounded-full bg-[#F8F6F0] border border-[#212531]/10 flex items-center justify-between text-[11px] text-[#212531]/60">
+              <span>Progress auto-saved</span>
+              <button
+                type="button"
+                onClick={handleResetProgress}
+                className="text-[#212531] font-semibold hover:underline cursor-pointer flex items-center gap-1"
+              >
+                <Icon name="rotate" className="w-3 h-3" /> Reset
+              </button>
             </div>
           </aside>
 
@@ -2181,6 +2498,15 @@
                         </div>
                       </div>
                     ))}
+
+                    {isChatLoading && (
+                      <div className="flex justify-start">
+                        <div className="bg-white rounded-full border border-[#212531]/10 px-5 py-3 flex items-center gap-2.5 text-xs font-semibold text-[#212531]/70">
+                          <span className="w-2 h-2 rounded-full bg-[#CA8BF6] animate-bounce" />
+                          <span>AI Coach is answering...</span>
+                        </div>
+                      </div>
+                    )}
 
                     {/* ============================================================ */}
                     {/* OFFICIAL PTE EXAM SIMULATOR (PROMINENT TASK FOCUS HEADER)     */}
