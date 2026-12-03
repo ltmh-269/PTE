@@ -809,6 +809,23 @@
       const audioRef = useRef(null);
       const speechLockRef = useRef(false);
 
+      const stopAllAudio = () => {
+        speechLockRef.current = false;
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          try {
+            window.speechSynthesis.cancel();
+          } catch (e) {}
+        }
+        if (audioRef.current) {
+          try {
+            audioRef.current.pause();
+            audioRef.current.src = '';
+          } catch (e) {}
+          audioRef.current = null;
+        }
+        setIsSpeakingAudio(false);
+      };
+
       // --- CONVERSATIONAL COACH & PRACTICE SIMULATOR STATE ---
       const [messages, setMessages] = useState(saved?.messages ?? []);
       const [chatInput, setChatInput] = useState('');
