@@ -53,7 +53,7 @@ const { useState, useEffect, useRef } = React;
 // GEMINI API BACKEND CONNECTION & CONTINUOUS COACH ENGINE
 // ============================================================================
 // Paste your Google Apps Script web app address between the quotes (see ai-backend.gs). Never paste an API key here.
-const AI_BACKEND_URL = "https://script.google.com/macros/s/AKfycbywp2_qnOsCyq2S5GzXoIZzs3i0ivm9RqSdDua7-0Z_XSQpKZN2qrB30NTXPDuVxQzavA/exec";
+const AI_BACKEND_URL = "https://script.google.com/macros/s/AKfycbzcQ8r76Yfa_qYGG6NAX5JsC1-C59CI-o_whAoK_Crxvf3W4j34w2O_aWIlhpl2MCIMjw/exec";
 
 async function askCoach({ systemPrompt, contents, fallbackContext }) {
   let reason = "not set up yet";
@@ -66,11 +66,11 @@ async function askCoach({ systemPrompt, contents, fallbackContext }) {
         method: "POST", signal: controller.signal, headers: { "Content-Type": "text/plain;charset=utf-8" },
         body: JSON.stringify({ systemPrompt, contents })
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({ error: `the script returned an error page (${res.status}); redeploy it as a new version` }));
       if (data.text) return data.text;
       reason = data.error || "empty answer";
     } catch (e) {
-      reason = "could not reach the AI service";
+      reason = e.name === "AbortError" ? "no reply within 45 seconds" : "could not reach the AI service";
     } finally {
       clearTimeout(timer);
     }
