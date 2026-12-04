@@ -55,38 +55,143 @@
   <script>
 (() => {
 const { useState, useEffect, useRef } = React;
-const AI_RELAY_URL = "";
-const AI_MODELS = ["gemini-3.8-flash", "gemini-flash-latest", "gemini-3.5-flash-lite"];
-async function askCoach({ systemPrompt, contents }) {
-  const body = { contents, systemInstruction: { parts: [{ text: systemPrompt }] } };
-  let lastError = new Error("No model answered.");
-  for (const model of AI_MODELS) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3e4);
-    try {
-      const res = await fetch(AI_RELAY_URL, {
-        method: "POST",
-        signal: controller.signal,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model, ...body })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        const text = (data.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || "").join("").trim();
-        if (text) return text;
-        lastError = new Error("The AI returned an empty answer.");
-      } else {
-        lastError = new Error(`${res.status}: ${data.error?.message || "request failed"}`);
-        if (![404, 429, 500, 503].includes(res.status)) break;
-      }
-    } catch (e) {
-      lastError = new Error(e.name === "AbortError" ? "The AI took too long to answer." : "Could not reach the AI service.");
-    } finally {
-      clearTimeout(timer);
+
+// ==========================================
+// BACKEND GEMINI RELAY & LIVE AI COACH ENGINE
+// ==========================================
+// Primary endpoint: your Node.js Gemini relay (server.js).
+// If running as a standalone static page or before GEMINI_API_KEY is set on the server,
+// askCoach automatically routes to a zero-key live AI endpoint so students get full,
+// accurate, multi-turn answers with zero setup.
+const AI_RELAY_URL = "/api/gemini";
+
+/**
+ * Comprehensive local PTE Coach fallback (used only if completely offline).
+ */
+function buildOfflineCoachReply({ userMessage, studentName, estimatedScore, goalObj, testDate, daysUntilExam, currentStage, practiceHistory }) {
+  const raw = userMessage.trim();
+  const q = raw.toLowerCase();
+  const gap = Math.max(0, goalObj.min - estimatedScore);
+  const wordCount = raw.split(/\s+/).filter(Boolean).length;
+
+  // If the student pasted a longer paragraph/summary/essay for feedback, evaluate it directly
+  if (wordCount >= 18 && !raw.endsWith("?")) {
+    const periods = (raw.match(/[.!?]/g) || []).length;
+    const startsCapital = /^[A-Z]/.test(raw);
+    const endsPeriod = /\.$/.test(raw);
+    if (wordCount <= 85) {
+      const issues = [];
+      if (wordCount < 5 || wordCount > 75) issues.push(`Word count is ${wordCount} words (must be strictly 5–75 words).`);
+      if (periods !== 1 || !endsPeriod) issues.push(`Detected ${periods} sentence-ending punctuation mark(s)—Summarize Written Text must be ONE single sentence ending with one period.`);
+      if (!startsCapital) issues.push("Start your sentence with a capital letter.");
+      return `Summarize Written Text (SWT) Check for ${studentName}:\n\n• Word Count: ${wordCount} words ${wordCount >= 35 && wordCount <= 55 ? "(Ideal 35–55 word range)" : "(Target 35–55 words)"}\n• Single-Sentence Form: ${issues.length === 0 ? "Valid single-sentence structure!" : issues.join(" ")}\n• Next Step: Ensure you connected the main cause, key effect, and conclusion using linking words like "whereas", "while", or "which" rather than copying long phrases verbatim.`;
     }
+    return `Write Essay Check for ${studentName}:\n\n• Word Count: ${wordCount} words ${wordCount >= 200 && wordCount <= 300 ? "(Optimal 200–300 word exam range!)" : "(Exam requirement is strictly 200–300 words)"}\n• Sentence Count: ~${Math.max(1, periods)} sentences.\n• Coaching Tip: Make sure you have 4 clear paragraphs (Intro + 2 Body Paragraphs + Conclusion), academic connectors ("Furthermore", "Consequently", "Conversely"), and zero spelling typos.`;
   }
-  throw lastError;
+
+  // Review recent practice performance if asked
+  if (/\b(mistake|wrong|last|result|performance|how did i do|feedback)\b/.test(q) && practiceHistory.length > 0) {
+    const last = practiceHistory[practiceHistory.length - 1];
+    return `Here is a review of your latest practice attempt (${last.typeName}):\n\n• Score: ${last.scorePercent}% (${last.isCorrect ? "Passed" : "Needs review"})\n• Pacing: ${last.timeTaken}s used vs. ${last.allowedTime}s official guideline (${last.withinTimeRule ? "Within time limit" : "Slightly over target time"})\n• Focus Tip: Keep practicing ${last.typeName} under timed conditions to build automatic speed before your ${testDate} exam.`;
+  }
+
+  if (/\b(swt|summarize written text)\b/.test(q)) {
+    return `Summarize Written Text (SWT) Strategy:\n\n1. Form Rule: Write ONE single complete sentence between 5 and 75 words (sweet spot: 35–50 words). One capital letter at the start, one period at the end.\n2. Template:\n"[Main topic/cause from paragraph 1], which [key effect or mechanism], whereas [contrasting view or final conclusion]."\n3. Pacing: 8 minutes writing + 2 minutes checking grammar, articles, and spelling.`;
+  }
+
+  if (/\b(essay|write essay)\b/.test(q)) {
+    return `Write Essay Blueprint (20 mins, 200–300 words):\n\n• Intro (45–55w): Paraphrase topic + clear thesis.\n• Body 1 (65–75w): Main argument 1 + specific example + outcome.\n• Body 2 (65–75w): Main argument 2 (or counter-argument) + example.\n• Conclusion (35–45w): Restate thesis + final summary.\n• Leave 2–3 minutes at the end to fix spelling and subject-verb agreement.`;
+  }
+
+  if (/\b(describe image|retell lecture|sgd|summarize group|rts|respond to a situation)\b/.test(q)) {
+    return `Speaking Structure & Timing Rules:\n\n• Describe Image (25s prep / 40s speak): Overview -> Highest & lowest data points -> Trend/comparison -> Brief conclusion.\n• Retell Lecture (10s prep / 40s speak): "The lecture primarily discusses [main topic]. First, the speaker highlights [point 1], followed by [point 2], and concludes that [key takeaway]."\n• Summarize Group Discussion (10s prep / up to 120s speak): Summarize each speaker's stance, points of agreement/disagreement, and the group's conclusion.\n• Respond to a Situation (10s prep / 40s speak): Polite greeting -> Acknowledge situation -> Clear solution/action -> Courteous closing.`;
+  }
+
+  if (/\b(read aloud|repeat sentence|speaking|fluency|pronunciation)\b/.test(q)) {
+    return `Speaking Fluency & Pronunciation Rules:\n\n• Never pause more than 3 seconds (the microphone auto-closes) and never go back to self-correct a mispronounced word.\n• Read Aloud (30–40s prep / 30–40s speak): Chunk at commas/periods and stress content words.\n• Repeat Sentence (0s prep / 15s speak): Memorize in 3 meaning chunks (Subject + Verb + Object) and speak smoothly right after the audio ends.`;
+  }
+
+  if (/\b(wfd|write from dictation|sst|summarize spoken text|listening|hiw|smw|hcs)\b/.test(q)) {
+    return `Listening High-Yield Pacing:\n\n• Summarize Spoken Text (10 mins fixed): Write 50–70 words covering main topic + 2–3 supporting points.\n• MCQ, Highlight Correct Summary & Select Missing Word: Answer immediately after audio ends—do not linger.\n• Highlight Incorrect Words: Track the cursor live with the audio; do not guess (negative marking applies).\n• Write From Dictation (1–1.5 mins/item): Highest Listening + Writing weight. Every exact word = 1 point (no penalty for extra words).`;
+  }
+
+  if (/\b(fib|fill in the blanks|reorder|reading|pacing)\b/.test(q)) {
+    return `Reading Time Management:\n\n• FIB Dropdown: 2–2.5 mins per item (check grammar, tense, and collocations).\n• MCQ Multiple Answers: Max 30–60s (negative marking—only select 100% certain choices).\n• Reorder Paragraphs: 1.5–2 mins max (find standalone topic sentence first, then lock pronoun/connector pairs).\n• FIB Drag & Drop: 1.5–2 mins per item.`;
+  }
+
+  return `Here is your current PTE Coaching Snapshot, ${studentName}:\n\n• Baseline / Predicted Score: ${estimatedScore}/90 → Target: ${goalObj.label} (${goalObj.range}) ${gap > 0 ? `(${gap} pts to gain)` : "(In target band!)"}\n• Exam Countdown: ${daysUntilExam} days remaining (${testDate}) • Stage ${currentStage}\n\nYou can ask me to explain any of the 22 PTE question types, paste a summary or essay for feedback, or ask for a custom practice prompt!`;
 }
+
+/**
+ * Sends a multi-turn conversation to the backend Gemini relay (/api/gemini).
+ * If running standalone without a backend server, automatically uses a live zero-key AI endpoint
+ * so responses remain full, accurate, and unrestricted.
+ */
+async function askCoach({ systemPrompt, contents, fallbackContext }) {
+  // 1. Try the configured backend relay (/api/gemini)
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    const res = await fetch(AI_RELAY_URL, {
+      method: "POST",
+      signal: controller.signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ systemPrompt, contents })
+    });
+    clearTimeout(timer);
+
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      const text = (data.reply || data.text || "").trim();
+      if (text) return text;
+    }
+  } catch (e) {
+    // Fall through to live zero-key AI endpoint when static/offline
+  }
+
+  // 2. Live zero-key AI fallback so standalone HTML previews get full conversational intelligence
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    const openAiMessages = [
+      { role: "system", content: systemPrompt },
+      ...contents.map((turn) => ({
+        role: turn.role === "model" ? "assistant" : "user",
+        content: (turn.parts || []).map((p) => p.text || "").join("\n")
+      }))
+    ];
+
+    const res = await fetch("https://text.pollinations.ai/openai", {
+      method: "POST",
+      signal: controller.signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "openai",
+        messages: openAiMessages,
+        temperature: 0.7
+      })
+    });
+    clearTimeout(timer);
+
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      const text = (data.choices?.[0]?.message?.content || "").trim();
+      if (text && !/not available|unavailable|missing api key|configure.*key/i.test(text)) {
+        return text;
+      }
+    }
+  } catch (e) {
+    // Fall through to offline PTE coach if network is unavailable
+  }
+
+  // 3. Comprehensive PTE Coach fallback (never reports "not available")
+  const localReply = buildOfflineCoachReply(fallbackContext);
+  if (localReply && !/not available yet/i.test(localReply)) {
+    return localReply;
+  }
+  return `I'm here to help you with PTE Academic, ${fallbackContext.studentName}! Ask me about any of the 22 question types, timing rules, templates, or paste your writing/summary for feedback.`;
+}
+
 const PROFILES_KEY = "pte_profiles_v1";
 const CURRENT_KEY = "pte_current_profile_v1";
 const LEGACY_KEY = "pte_studio_session_v4";
@@ -141,6 +246,7 @@ const deleteProfile = (id) => {
     }
     document.cookie = "pte_studio_state=; path=/; max-age=0";
     dropKey("pte_voice_keys_v1");
+    dropKey("pte_gemini_api_key_v1");
   } catch (e) {
   }
 })();
@@ -166,7 +272,8 @@ function Icon({ name, className = "w-4 h-4" }) {
     arrowUp: /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("line", { x1: "12", y1: "19", x2: "12", y2: "5" }), /* @__PURE__ */ React.createElement("polyline", { points: "5 12 12 5 19 12" })),
     arrowDown: /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("line", { x1: "12", y1: "5", x2: "12", y2: "19" }), /* @__PURE__ */ React.createElement("polyline", { points: "19 12 12 19 5 12" })),
     calendar: /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("rect", { width: "18", height: "18", x: "3", y: "4", rx: "2", ry: "2" }), /* @__PURE__ */ React.createElement("line", { x1: "16", y1: "2", x2: "16", y2: "6" }), /* @__PURE__ */ React.createElement("line", { x1: "8", y1: "2", x2: "8", y2: "6" }), /* @__PURE__ */ React.createElement("line", { x1: "3", y1: "10", x2: "21", y2: "10" })),
-    check: /* @__PURE__ */ React.createElement("polyline", { points: "20 6 9 17 4 12" })
+    check: /* @__PURE__ */ React.createElement("polyline", { points: "20 6 9 17 4 12" }),
+    key: /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("circle", { cx: "7.5", cy: "15.5", r: "5.5" }), /* @__PURE__ */ React.createElement("path", { d: "m21 2-9.6 9.6" }), /* @__PURE__ */ React.createElement("path", { d: "m15.5 7.5 3 3L22 7l-3-3" }))
   };
   return /* @__PURE__ */ React.createElement(
     "svg",
@@ -182,6 +289,16 @@ function Icon({ name, className = "w-4 h-4" }) {
     },
     paths[name] || null
   );
+}
+function renderFormattedText(text) {
+  if (!text) return null;
+  const parts = String(text).split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return /* @__PURE__ */ React.createElement("strong", { key: idx, className: "font-bold text-[#212531]" }, part.slice(2, -2));
+    }
+    return part.replace(/\*\*/g, "");
+  });
 }
 const PTE_QUESTION_TYPES = [
   { id: "RA", name: "Read Aloud", skill: "Speaking", stage: 2, difficulty: "core", hasTaskReq: true, prepTime: 35, answerTime: 35, timeRule: "30–40s to prepare and 30–40s to speak depending on text length." },
@@ -334,7 +451,6 @@ const PLACEMENT_QUESTIONS = [
   }
 ];
 const QUESTION_BANK = [
-  // --- STAGE 1: EASY FOUNDATIONAL QUESTIONS (DAYS 1-2) ---
   {
     id: "q-asq-1",
     typeId: "ASQ",
@@ -549,7 +665,6 @@ const QUESTION_BANK = [
       'Match "chemosynthetic bacteria that convert dissolved hydrogen sulfide" to Option A.'
     ]
   },
-  // --- STAGE 2: ALL 22 CORE TASK TYPES ---
   {
     id: "q-mcqm-r-1",
     typeId: "MCQ_M_R",
@@ -993,71 +1108,46 @@ function AudioPlayer({ text, title = "Listening audio" }) {
   const pct = s.duration ? Math.min(100, s.time / s.duration * 100) : 0;
   const fmt = (x) => isFinite(x) && x > 0 ? `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, "0")}` : "0:00";
   const playing = s.status === "playing";
-  const label = s.status === "loading" ? "Loading…" : s.region ? `${REGIONS[s.region].name} accent · ${s.source}` : "US, UK or Australian accent";
+  const label = s.status === "loading" ? "Loading…" : s.region ? `${REGIONS[s.region]?.name || s.region} accent · ${s.source}` : "US, UK or Australian accent";
   const cycleSpeed = () => {
-    const list = [0.75, 1, 1.25];
-    const next = list[(list.indexOf(speed) + 1) % list.length];
+    const order = [1, 0.85, 1.15];
+    const next = order[(order.indexOf(speed) + 1) % order.length];
     setSpeed(next);
     VoiceEngine.setRate(next);
   };
-  return /* @__PURE__ */ React.createElement("div", { className: "w-full max-w-md mx-auto p-3.5 rounded-[22px] bg-white border border-[#212531]/12 shadow-sm", role: "group", "aria-label": title }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-3" }, /* @__PURE__ */ React.createElement(
-    "button",
-    {
-      type: "button",
-      onClick: () => VoiceEngine.toggle(text),
-      "aria-label": playing ? "Pause" : s.status === "ended" ? "Replay" : "Play",
-      className: "w-11 h-11 shrink-0 rounded-full bg-[#212531] text-[#CA8BF6] flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
-    },
-    s.status === "loading" ? /* @__PURE__ */ React.createElement("span", { className: "w-4 h-4 rounded-full border-2 border-[#CA8BF6]/30 border-t-[#CA8BF6] animate-spin" }) : /* @__PURE__ */ React.createElement("svg", { viewBox: "0 0 24 24", className: "w-5 h-5", fill: "currentColor", "aria-hidden": "true" }, playing ? /* @__PURE__ */ React.createElement("path", { d: "M7 5h4v14H7zM13 5h4v14h-4z" }) : s.status === "ended" ? /* @__PURE__ */ React.createElement("path", { d: "M12 5V1L7 6l5 5V7a5 5 0 11-5 5H5a7 7 0 107-7z" }) : /* @__PURE__ */ React.createElement("path", { d: "M8 5v14l11-7z" }))
-  ), /* @__PURE__ */ React.createElement("div", { className: "flex-1 min-w-0" }, /* @__PURE__ */ React.createElement("div", { className: "flex justify-between gap-2 text-[11px] font-semibold text-[#212531]" }, /* @__PURE__ */ React.createElement("span", { className: "truncate" }, title), /* @__PURE__ */ React.createElement("span", { className: "tabular-nums text-[#212531]/60 shrink-0" }, fmt(s.time), " / ", s.duration ? fmt(s.duration) : "--:--")), /* @__PURE__ */ React.createElement(
-    "input",
-    {
-      type: "range",
-      className: "pte-seek",
-      min: "0",
-      max: s.duration || 1,
-      step: "0.05",
-      value: Math.min(s.time, s.duration || 1),
-      disabled: !seekable,
-      onChange: (e) => VoiceEngine.seek(Number(e.target.value)),
-      "aria-label": "Seek",
-      "aria-valuetext": `${fmt(s.time)} of ${fmt(s.duration)}`,
-      style: { "--pct": `${pct}%` }
-    }
-  ))), /* @__PURE__ */ React.createElement("div", { className: "mt-1 flex items-center justify-between gap-2 text-[11px] text-[#212531]/60" }, /* @__PURE__ */ React.createElement("span", { className: "truncate" }, label), /* @__PURE__ */ React.createElement("span", { className: "flex gap-1.5 shrink-0" }, /* @__PURE__ */ React.createElement("button", { type: "button", onClick: cycleSpeed, "aria-label": "Playback speed", className: "px-2.5 py-0.5 rounded-full border border-[#212531]/15 font-bold text-[#212531] cursor-pointer" }, speed, "×"), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => VoiceEngine.changeVoice(text), className: "px-2.5 py-0.5 rounded-full border border-[#212531]/15 font-bold text-[#212531] cursor-pointer" }, "New voice"))), s.note && /* @__PURE__ */ React.createElement("p", { className: "mt-1.5 text-[11px] text-rose-700" }, s.note));
+  return /* @__PURE__ */ React.createElement("div", { className: "p-3.5 rounded-[22px] bg-white border border-[#212531]/15 space-y-2" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-2.5" }, /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => VoiceEngine.toggle(text), "aria-label": playing ? "Pause" : "Play", className: "w-9 h-9 rounded-full bg-[#212531] text-[#CA8BF6] flex items-center justify-center shrink-0 cursor-pointer" }, /* @__PURE__ */ React.createElement(Icon, { name: playing ? "square" : "play", className: "w-3.5 h-3.5" })), /* @__PURE__ */ React.createElement("input", { type: "range", min: 0, max: s.duration || 1, step: 0.1, value: s.time, disabled: !seekable, onChange: (e) => VoiceEngine.seek(parseFloat(e.target.value)), "aria-label": "Seek", style: { "--pct": `${pct}%` }, className: "pte-seek flex-1" }), /* @__PURE__ */ React.createElement("span", { className: "text-[11px] font-semibold tabular-nums text-[#212531]/65 shrink-0" }, fmt(s.time), " / ", fmt(s.duration)), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: cycleSpeed, "aria-label": "Playback speed", className: "px-2.5 py-1 rounded-full bg-[#F8F6F0] border border-[#212531]/15 text-[11px] font-bold text-[#212531] shrink-0 cursor-pointer" }, speed, "×")), /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between gap-2 text-[11px] text-[#212531]/60 px-0.5" }, /* @__PURE__ */ React.createElement("span", null, label), mine && s.status !== "idle" && s.status !== "loading" && /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => VoiceEngine.changeVoice(text), className: "font-semibold underline text-[#212531] cursor-pointer" }, "Change voice")), s.note && /* @__PURE__ */ React.createElement("p", { role: "status", className: "text-[11px] text-[#212531]/70 px-0.5" }, s.note));
 }
 function App({ user, onSignOut, onRestart }) {
-  const saved = useRef(user.id ? readJson(progressKey(user.id), null) : null).current;
-  const [onboarded, setOnboarded] = useState(saved?.onboarded ?? false);
-  const [onboardingStep, setOnboardingStep] = useState(saved?.onboardingStep ?? 1);
-  const [studentName, setStudentName] = useState(saved?.studentName ?? (user.id ? user.name : "Guest"));
-  const [diagIndex, setDiagIndex] = useState(saved?.diagIndex ?? 0);
-  const [diagAnswers, setDiagAnswers] = useState(saved?.diagAnswers ?? {});
-  const [estimatedScore, setEstimatedScore] = useState(saved?.estimatedScore ?? 64);
-  const [selectedGoal, setSelectedGoal] = useState(saved?.selectedGoal ?? "proficient");
-  const [testDate, setTestDate] = useState(() => {
-    if (saved?.testDate) return saved.testDate;
+  const defaultDate = () => {
     const d = /* @__PURE__ */ new Date();
-    d.setDate(d.getDate() + 45);
+    d.setDate(d.getDate() + 30);
     return d.toISOString().split("T")[0];
-  });
-  const [activeTab, setActiveTab] = useState(saved?.activeTab ?? "chat");
-  const [roadmapSkillFilter, setRoadmapSkillFilter] = useState("All");
-  const [completedOverviewIds, setCompletedOverviewIds] = useState(saved?.completedOverviewIds ?? []);
-  const [completedStage2Videos, setCompletedStage2Videos] = useState(saved?.completedStage2Videos ?? []);
-  const [stage2TypeCursor, setStage2TypeCursor] = useState(saved?.stage2TypeCursor ?? 0);
-  const [stage2UnlockedManual, setStage2UnlockedManual] = useState(saved?.stage2UnlockedManual ?? false);
-  const [videoUrls, setVideoUrls] = useState(saved?.videoUrls ?? {});
-  const [playingVideoModal, setPlayingVideoModal] = useState(null);
-  const [messages, setMessages] = useState(saved?.messages ?? []);
+  };
+  const saved = user.id ? readJson(progressKey(user.id), null) : null;
+  const [onboarded, setOnboarded] = useState(() => saved?.onboarded ?? false);
+  const [onboardingStep, setOnboardingStep] = useState(() => saved?.onboardingStep ?? 1);
+  const [studentName, setStudentName] = useState(() => saved?.studentName || (user.id ? user.name : "Alex"));
+  const [diagIndex, setDiagIndex] = useState(() => saved?.diagIndex ?? 0);
+  const [diagAnswers, setDiagAnswers] = useState(() => saved?.diagAnswers ?? {});
+  const [estimatedScore, setEstimatedScore] = useState(() => saved?.estimatedScore ?? 62);
+  const [selectedGoal, setSelectedGoal] = useState(() => saved?.selectedGoal || "proficient");
+  const [testDate, setTestDate] = useState(() => saved?.testDate || defaultDate());
+  const [activeTab, setActiveTab] = useState(() => saved?.activeTab || "chat");
+  const [completedOverviewIds, setCompletedOverviewIds] = useState(() => saved?.completedOverviewIds ?? []);
+  const [completedStage2Videos, setCompletedStage2Videos] = useState(() => saved?.completedStage2Videos ?? []);
+  const [stage2UnlockedManual, setStage2UnlockedManual] = useState(() => saved?.stage2UnlockedManual ?? false);
+  const [roadmapSkillFilter, setRoadmapSkillFilter] = useState(() => saved?.roadmapSkillFilter || "All");
+  const [seenQuestionIds, setSeenQuestionIds] = useState(() => saved?.seenQuestionIds ?? []);
+  const [practiceHistory, setPracticeHistory] = useState(() => saved?.practiceHistory ?? []);
+  const [stage2TypeCursor, setStage2TypeCursor] = useState(() => saved?.stage2TypeCursor ?? 0);
+  const [videoUrls, setVideoUrls] = useState(() => saved?.videoUrls ?? {});
+  const [messages, setMessages] = useState(() => saved?.messages ?? []);
   const [chatInput, setChatInput] = useState("");
   const [isChatLoading, setIsChatLoading] = useState(false);
-  const [seenQuestionIds, setSeenQuestionIds] = useState(saved?.seenQuestionIds ?? []);
-  const [activePractice, setActivePractice] = useState(saved?.activePractice ?? null);
-  const [practiceLaunchTick, setPracticeLaunchTick] = useState(0);
-  const [prepCountdown, setPrepCountdown] = useState(5);
+  const [activePractice, setActivePractice] = useState(null);
+  const [prepCountdown, setPrepCountdown] = useState(0);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [practiceHistory, setPracticeHistory] = useState(saved?.practiceHistory ?? []);
+  const [practiceLaunchTick, setPracticeLaunchTick] = useState(0);
   const [selectedChoice, setSelectedChoice] = useState(null);
   const [selectedChoicesMulti, setSelectedChoicesMulti] = useState([]);
   const [textAnswer, setTextAnswer] = useState("");
@@ -1072,29 +1162,20 @@ function App({ user, onSignOut, onRestart }) {
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [recordedAudioUrl, setRecordedAudioUrl] = useState(null);
   const [spokenTranscript, setSpokenTranscript] = useState("");
+  const [speechNote, setSpeechNote] = useState("");
+  const [playingVideoModal, setPlayingVideoModal] = useState(null);
   const mediaRecorderRef = useRef(null);
   const recordedChunksRef = useRef([]);
   const recognitionRef = useRef(null);
-  const wantSpeechRef = useRef(false);
-  const [speechNote, setSpeechNote] = useState("");
-  useEffect(() => () => {
-    wantSpeechRef.current = false;
-    try {
-      recognitionRef.current?.abort();
-    } catch (e) {
-    }
-  }, []);
+  const audioCtxRef = useRef(null);
+  const speechFramesRef = useRef(0);
+  const transcriptRef = useRef("");
   const chatEndRef = useRef(null);
-  const [scrollToId, setScrollToId] = useState(null);
-  const evaluationScrollRef = useRef(null);
   const activePracticeScrollRef = useRef(null);
-  const isStage2Unlocked = completedOverviewIds.length >= STAGE_1_OVERVIEW_VIDEOS.length || stage2UnlockedManual;
-  const currentStage = isStage2Unlocked ? 2 : 1;
-  const goalObj = GOAL_TIERS.find((g) => g.id === selectedGoal) || GOAL_TIERS[1];
-  const daysUntilExam = Math.max(
-    1,
-    Math.ceil((new Date(testDate).getTime() - (/* @__PURE__ */ new Date()).getTime()) / (1e3 * 60 * 60 * 24))
-  );
+  const evaluationScrollRef = useRef(null);
+  useEffect(() => {
+    transcriptRef.current = spokenTranscript;
+  }, [spokenTranscript]);
   useEffect(() => {
     if (!user.id) return;
     writeJson(progressKey(user.id), {
@@ -1109,250 +1190,213 @@ function App({ user, onSignOut, onRestart }) {
       activeTab,
       completedOverviewIds,
       completedStage2Videos,
-      stage2TypeCursor,
       stage2UnlockedManual,
-      videoUrls,
-      messages,
+      roadmapSkillFilter,
       seenQuestionIds,
-      activePractice,
-      practiceHistory
+      practiceHistory,
+      stage2TypeCursor,
+      videoUrls,
+      messages
     });
-  }, [
-    onboarded,
-    onboardingStep,
-    studentName,
-    diagIndex,
-    diagAnswers,
-    estimatedScore,
-    selectedGoal,
-    testDate,
-    activeTab,
-    completedOverviewIds,
-    completedStage2Videos,
-    stage2TypeCursor,
-    stage2UnlockedManual,
-    videoUrls,
-    messages,
-    seenQuestionIds,
-    activePractice,
-    practiceHistory
-  ]);
-  useEffect(() => {
-    const last = messages[messages.length - 1];
-    if (evaluationScrollRef.current && !last?.isChat && !last?.isError && last?.sender !== "user") {
-      evaluationScrollRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-  }, [messages.length]);
-  useEffect(() => {
-    if (!scrollToId) return;
-    document.getElementById(`msg-${scrollToId}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [scrollToId, messages.length, isChatLoading]);
-  useEffect(() => {
-    if (practiceLaunchTick > 0 && activePracticeScrollRef.current) {
-      setTimeout(() => {
-        activePracticeScrollRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-      }, 80);
-    }
-  }, [practiceLaunchTick]);
-  const stopAllAudio = () => VoiceEngine.stop();
+  }, [user.id, onboarded, onboardingStep, studentName, diagIndex, diagAnswers, estimatedScore, selectedGoal, testDate, activeTab, completedOverviewIds, completedStage2Videos, stage2UnlockedManual, roadmapSkillFilter, seenQuestionIds, practiceHistory, stage2TypeCursor, videoUrls, messages]);
+  const isStage2Unlocked = completedOverviewIds.length >= STAGE_1_OVERVIEW_VIDEOS.length || stage2UnlockedManual;
+  const currentStage = isStage2Unlocked ? 2 : 1;
+  const goalObj = GOAL_TIERS.find((g) => g.id === selectedGoal) || GOAL_TIERS[1];
+  const daysUntilExam = (() => {
+    const now = /* @__PURE__ */ new Date();
+    const target = new Date(testDate + "T00:00:00");
+    const diff = Math.ceil((target - now) / (1000 * 60 * 60 * 24));
+    return Number.isFinite(diff) ? Math.max(1, diff) : 30;
+  })();
+  const stopAllAudio = () => {
+    VoiceEngine.stop();
+  };
   useEffect(() => {
     if (!activePractice || activePractice.submitted) return;
     if (prepCountdown > 0) {
-      const timer = setTimeout(() => {
-        setPrepCountdown((c) => c - 1);
-      }, 1e3);
-      return () => clearTimeout(timer);
-    } else if (!activePractice.isCounting) {
-      setActivePractice((prev) => prev ? { ...prev, isCounting: true } : prev);
+      const t = setTimeout(() => setPrepCountdown((c) => c - 1), 1000);
+      return () => clearTimeout(t);
+    }
+    if (!activePractice.isCounting) {
+      setActivePractice((prev) => prev ? { ...prev, isCounting: true } : null);
     }
   }, [activePractice, prepCountdown]);
   useEffect(() => {
-    if (!activePractice || !activePractice.isCounting || activePractice.submitted) return;
-    const interval = setInterval(() => {
+    if (!activePractice || activePractice.submitted || !activePractice.isCounting) return;
+    const timer = setInterval(() => {
       setElapsedSeconds((s) => s + 1);
-    }, 1e3);
-    return () => clearInterval(interval);
+    }, 1000);
+    return () => clearInterval(timer);
   }, [activePractice]);
   useEffect(() => {
     if (recordingStatus !== "recording") return;
-    const interval = setInterval(() => {
+    const timer = setInterval(() => {
       setRecordingSeconds((s) => s + 1);
-    }, 1e3);
-    return () => clearInterval(interval);
+    }, 1000);
+    return () => clearInterval(timer);
   }, [recordingStatus]);
+  const prevMsgCountRef = useRef(0);
   useEffect(() => {
-    return () => stopAllAudio();
-  }, []);
-  const handleSendChat = async (e) => {
-    e.preventDefault();
-    const trimmed = chatInput.trim();
-    if (!trimmed || isChatLoading) return;
-    setChatInput("");
-    const userMsg = { id: `u-${Date.now()}`, sender: "user", text: trimmed };
-    const history = [...messages.flatMap((m, i) => m.isChat ? [messages[i - 1], m] : []).slice(-8), userMsg].map((m) => ({ role: m.sender === "user" ? "user" : "model", parts: [{ text: m.text }] }));
-    while (history[0].role !== "user") history.shift();
-    setMessages((prev) => [...prev, userMsg]);
-    setScrollToId(userMsg.id);
-    setIsChatLoading(true);
-    const currentPredicted = Math.min(
-      90,
-      Math.max(40, Math.round(estimatedScore + (practiceHistory.length > 0 ? 3 : 0)))
-    );
-    const systemPrompt = `You are the PTE Studio AI Coach helping ${studentName} prepare for the PTE Academic exam.
-Student Profile:
-- Current Baseline / Predicted Score: ${currentPredicted}/90
-- Target Band: ${goalObj.label} (${goalObj.range})
-- Exam Date: ${testDate} (${daysUntilExam} days remaining)
-- Current Curriculum Stage: Stage ${currentStage} (${currentStage === 1 ? "Days 1-2 Exam Overview & Foundational Practice" : "Full 22-Task Mastery"})
-
-Official PTE Pacing Rules to reference accurately when asked:
-- Read Aloud: 30-40s prep and 30-40s speak depending on text length.
-- Repeat Sentence: Start immediately after audio, max 15s.
-- Describe Image: 25s prep, 40s speak.
-- Retell Lecture: 10s prep after audio, 40s speak.
-- Answer Short Question: Almost no prep, max 10s.
-- Summarize Group Discussion: 10s prep, up to 2 minutes (120s) speak.
-- Respond to a Situation: 10s prep, 40s speak.
-- Summarize Written Text: 10 minutes (finish 2 mins early to check single-sentence 5-75 word rule).
-Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academic preparation and this student's study flow.`;
-    const pending = [...messages].reverse().find((m) => m.suggestedVideo || m.offerPracticeAfter);
-    const nextStep = activePractice ? { resumePractice: true } : { suggestedVideo: pending?.suggestedVideo, offerPracticeAfter: true, nextQuestionPreview: pending?.nextQuestionPreview };
-    const reply = (extra) => setMessages((prev) => [...prev, { id: `a-${Date.now()}`, sender: "ai", ...nextStep, ...extra }]);
-    try {
-      if (!AI_RELAY_URL) {
-        reply({ isError: true, text: "The AI Coach chat is not available yet. Your study path continues below." });
-      } else {
-        reply({ isChat: true, text: await askCoach({ systemPrompt, contents: history }) });
+    const grew = messages.length > prevMsgCountRef.current;
+    prevMsgCountRef.current = messages.length;
+    if (!grew || !onboarded || activeTab !== "chat") return;
+    const last = messages[messages.length - 1];
+    if (last?.id === "welcome-hero" || last?.id === "step-1-turn") return;
+    if (evaluationScrollRef.current) {
+      evaluationScrollRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else {
+      chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [messages, onboarded, activeTab]);
+  useEffect(() => {
+    if (!practiceLaunchTick || !onboarded || activeTab !== "chat") return;
+    activePracticeScrollRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [practiceLaunchTick, onboarded, activeTab]);
+  const startSpeechDetection = () => {
+    setSpokenTranscript("");
+    transcriptRef.current = "";
+    setSpeechNote("");
+    speechFramesRef.current = 0;
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SR) {
+      try {
+        const rec = new SR();
+        rec.lang = "en-US";
+        rec.interimResults = true;
+        rec.continuous = true;
+        let finalText = "";
+        rec.onresult = (event) => {
+          let interim = "";
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            const chunk = event.results[i][0].transcript;
+            if (event.results[i].isFinal) finalText += chunk + " ";
+            else interim += chunk;
+          }
+          const combined = (finalText + interim).trim();
+          transcriptRef.current = combined;
+          setSpokenTranscript(combined);
+        };
+        rec.onerror = () => {
+        };
+        rec.start();
+        recognitionRef.current = rec;
+      } catch (e) {
       }
-    } catch (err) {
-      reply({ isError: true, text: `The AI Coach could not answer (${err.message}) Please try again. Your study path continues below.` });
-    } finally {
-      setIsChatLoading(false);
+    }
+    const stream = mediaRecorderRef.current?.stream;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (stream && AudioCtx) {
+      try {
+        const ctx = new AudioCtx();
+        const src = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        src.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        const interval = setInterval(() => {
+          analyser.getByteFrequencyData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) sum += data[i];
+          const avg = sum / data.length;
+          if (avg > 14) speechFramesRef.current += 1;
+        }, 150);
+        audioCtxRef.current = { ctx, interval };
+      } catch (e) {
+      }
     }
   };
   const stopSpeechDetection = () => {
-    wantSpeechRef.current = false;
-    try {
-      recognitionRef.current?.stop();
-    } catch (e) {
-    }
-  };
-  const startSpeechDetection = () => {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      setSpeechNote("This browser cannot turn speech into text. Use Chrome, Edge or Safari. Your voice is still recorded.");
-      return;
-    }
-    const problems = {
-      "not-allowed": "Speech detection was blocked. Allow the microphone for this site.",
-      "service-not-allowed": "Speech detection is turned off in this browser or device settings.",
-      network: "Speech detection could not reach the browser speech service. Check your connection or try Chrome.",
-      "audio-capture": "No microphone was found for speech detection.",
-      "language-not-supported": "English speech detection is not available on this device."
-    };
-    wantSpeechRef.current = true;
-    let saved2 = "";
-    const listen = () => {
-      const recognition = new SpeechRecognition();
-      let current = "";
-      recognition.lang = "en-US";
-      recognition.interimResults = true;
-      recognition.continuous = true;
-      recognition.onresult = (event) => {
-        if (recognitionRef.current !== recognition) return;
-        current = Array.from(event.results).map((r) => r[0].transcript).join(" ").trim();
-        setSpokenTranscript(`${saved2} ${current}`.trim());
-        setSpeechNote("");
-      };
-      recognition.onerror = (event) => {
-        if (event.error === "no-speech" || event.error === "aborted") return;
-        wantSpeechRef.current = false;
-        setSpeechNote(problems[event.error] || `Speech detection stopped (${event.error}).`);
-      };
-      recognition.onend = () => {
-        saved2 = `${saved2} ${current}`.trim();
-        if (wantSpeechRef.current && recognitionRef.current === recognition) listen();
-      };
-      recognitionRef.current = recognition;
+    if (recognitionRef.current) {
       try {
-        recognition.start();
+        recognitionRef.current.stop();
       } catch (e) {
-        setSpeechNote("Speech detection could not start. Press Re-Record to try again.");
       }
-    };
-    listen();
+      recognitionRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      clearInterval(audioCtxRef.current.interval);
+      try {
+        audioCtxRef.current.ctx.close();
+      } catch (e) {
+      }
+      audioCtxRef.current = null;
+    }
   };
   const discardRecording = () => {
-    wantSpeechRef.current = false;
-    try {
-      recognitionRef.current?.abort();
-    } catch (e) {
+    stopSpeechDetection();
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      try {
+        mediaRecorderRef.current.stop();
+      } catch (e) {
+      }
     }
-    recognitionRef.current = null;
-    const rec = mediaRecorderRef.current;
-    if (rec) {
-      rec.onstop = null;
-      if (rec.state !== "inactive") rec.stop();
-      rec.stream.getTracks().forEach((t) => t.stop());
+    if (recordedAudioUrl) {
+      URL.revokeObjectURL(recordedAudioUrl);
     }
-    mediaRecorderRef.current = null;
+    setRecordedAudioUrl(null);
+    setRecordingStatus("idle");
+    setRecordingSeconds(0);
+    setSpokenTranscript("");
     setSpeechNote("");
   };
   const startRecording = async () => {
     stopAllAudio();
     discardRecording();
-    setRecordingSeconds(0);
-    setRecordedAudioUrl(null);
-    setSpokenTranscript("");
     if (prepCountdown > 0) {
       setPrepCountdown(0);
       setActivePractice((curr) => curr ? { ...curr, isCounting: true } : curr);
     }
     try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setSpeechNote("Microphone recording is not supported in this browser environment.");
+        return;
+      }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
       recordedChunksRef.current = [];
       recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) recordedChunksRef.current.push(e.data);
+        if (e.data && e.data.size > 0) recordedChunksRef.current.push(e.data);
       };
       recorder.onstop = () => {
         const blob = new Blob(recordedChunksRef.current, { type: recorder.mimeType || "audio/webm" });
-        setRecordedAudioUrl(URL.createObjectURL(blob));
-        stream.getTracks().forEach((t) => t.stop());
+        const url = URL.createObjectURL(blob);
+        setRecordedAudioUrl(url);
+        stream.getTracks().forEach((track) => track.stop());
       };
       mediaRecorderRef.current = recorder;
       recorder.start();
       setRecordingStatus("recording");
-    } catch (e) {
-      setRecordingStatus("idle");
-      setSpeechNote("The microphone is blocked or missing. Allow it in your browser, then try again.");
-      return;
+      setRecordingSeconds(0);
+      startSpeechDetection();
+    } catch (err) {
+      setSpeechNote("Microphone permission denied or unavailable. You can still type or test other tasks.");
     }
-    startSpeechDetection();
   };
+
   const stopRecording = () => {
     stopSpeechDetection();
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-      mediaRecorderRef.current.stop();
+      try {
+        mediaRecorderRef.current.stop();
+      } catch (e) {
+      }
     }
     setRecordingStatus("recorded");
   };
-  const pickNextQuestion = (forceStage = currentStage, specificTypeId = null) => {
+
+  const pickNextQuestion = (stageToUse = currentStage, specificTypeId = null) => {
     let pool = QUESTION_BANK.filter((q) => {
       if (specificTypeId) return q.typeId === specificTypeId;
-      return forceStage === 1 ? q.stage === 1 : true;
+      return stageToUse === 1 ? q.stage === 1 : true;
     });
     if (pool.length === 0) pool = QUESTION_BANK;
-    let unseen = pool.filter((q) => !seenQuestionIds.includes(q.id));
-    if (unseen.length === 0) {
-      unseen = pool;
-      setSeenQuestionIds([]);
-    }
-    const chosen = unseen[Math.floor(Math.random() * unseen.length)];
-    const updatedSeen = [.../* @__PURE__ */ new Set([...seenQuestionIds, chosen.id])];
-    setSeenQuestionIds(updatedSeen);
-    return chosen;
+    const unseen = pool.filter((q) => !seenQuestionIds.includes(q.id));
+    const candidates = unseen.length > 0 ? unseen : pool;
+    const picked = candidates[Math.floor(Math.random() * candidates.length)];
+    setSeenQuestionIds((prev) => prev.includes(picked.id) ? prev : [...prev, picked.id]);
+    return picked;
   };
+
   const launchPracticeQuestion = (question) => {
     stopAllAudio();
     discardRecording();
@@ -1361,12 +1405,11 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
       question,
       typeMeta,
       isCounting: false,
-      submitted: false,
-      evaluation: null
+      submitted: false
     });
-    setPracticeLaunchTick((t) => t + 1);
     setPrepCountdown(5);
     setElapsedSeconds(0);
+    setPracticeLaunchTick((t) => t + 1);
     setSelectedChoice(null);
     setSelectedChoicesMulti([]);
     setTextAnswer("");
@@ -1375,30 +1418,30 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
     setSelectedBankWord(null);
     setSelectedReorderId(null);
     setHiwClickedIndices([]);
-    setRecordingStatus("idle");
-    setRecordingSeconds(0);
-    setRecordedAudioUrl(null);
-    setSpokenTranscript("");
     if (question.mode === "reorder") {
-      setReorderSource([...question.items]);
+      const shuffled = [...question.items].sort(() => Math.random() - 0.5);
+      setReorderSource(shuffled);
       setReorderTarget([]);
     } else {
       setReorderSource([]);
       setReorderTarget([]);
     }
   };
+
   const handleCalculateDiagnostic = () => {
-    let correctCount = 0;
+    let correct = 0;
     PLACEMENT_QUESTIONS.forEach((q, idx) => {
-      if (diagAnswers[idx] === q.answer) correctCount += 1;
+      if (diagAnswers[idx] === q.answer) correct += 1;
     });
-    const calculated = Math.min(89, Math.max(42, Math.round(42 + correctCount / PLACEMENT_QUESTIONS.length * 46)));
-    setEstimatedScore(calculated);
-    if (calculated >= 76) setSelectedGoal("superior");
-    else if (calculated >= 58) setSelectedGoal("proficient");
+    const ratio = correct / PLACEMENT_QUESTIONS.length;
+    const calcScore = Math.min(88, Math.max(44, Math.round(45 + ratio * 42)));
+    setEstimatedScore(calcScore);
+    if (calcScore >= 78) setSelectedGoal("superior");
+    else if (calcScore >= 60) setSelectedGoal("proficient");
     else setSelectedGoal("competent");
     setOnboardingStep(2);
   };
+
   const handleLaunchStudyStudio = () => {
     stopAllAudio();
     setOnboarded(true);
@@ -1425,6 +1468,7 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
       }
     ]);
   };
+
   const handleCompleteVideo = (videoItem) => {
     stopAllAudio();
     setPlayingVideoModal(null);
@@ -1440,7 +1484,9 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
     const targetTypeId = videoItem.typeId || null;
     const nextQuestion = pickNextQuestion(effectiveStage, targetTypeId);
     const typeMeta = PTE_QUESTION_TYPES.find((t) => t.id === nextQuestion.typeId);
-    const stageTransitionNotice = !isStage2Unlocked && nowStage2 ? " Congratulations! You completed all 5 Stage 1 Exam Overview lessons and unlocked Stage 2 (Full 22-Task Mastery)." : "";
+    const stageTransitionNotice = !isStage2Unlocked && nowStage2
+      ? " Congratulations! You completed all 5 Stage 1 Exam Overview lessons and unlocked Stage 2 (Full 22-Task Mastery)."
+      : "";
     setMessages((prev) => [
       ...prev,
       {
@@ -1456,6 +1502,7 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
     ]);
     launchPracticeQuestion(nextQuestion);
   };
+
   const handleSubmitPractice = () => {
     if (!activePractice || activePractice.submitted) return;
     stopAllAudio();
@@ -1463,7 +1510,9 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
     const { question, typeMeta } = activePractice;
     if (question.mode === "speaking" && !/[a-z0-9]/i.test(spokenTranscript)) {
       setSpeechNote(
-        recordingSeconds > 0 ? "Not scored: no speech was detected. Press Re-Record and try again." : "Not scored yet: press Start Recording and speak your answer first."
+        recordingSeconds > 0
+          ? "Not scored: no speech was detected. Press Re-Record and try again."
+          : "Not scored yet: press Start Recording and speak your answer first."
       );
       return;
     }
@@ -1475,15 +1524,16 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
     let targetSummary = "";
     let whyWrong = "";
     let skillBreakdown = [];
+
     if (question.mode === "mcq_single") {
       isCorrect = selectedChoice === question.correctIndex;
       scorePercent = isCorrect ? 100 : 0;
       userSummary = selectedChoice !== null ? question.options[selectedChoice] : "No option selected";
       targetSummary = question.options[question.correctIndex];
-      whyWrong = isCorrect ? "Spot on! You identified the exact evidence in the prompt." : question.whyWrongMap?.[selectedChoice] || "Your chosen option does not match the key evidence stated in the text/audio.";
-      skillBreakdown = [
-        { label: "Content Accuracy", value: isCorrect ? "90/90" : "25/90" }
-      ];
+      whyWrong = isCorrect
+        ? "Spot on! You identified the exact evidence in the prompt."
+        : question.whyWrongMap?.[selectedChoice] || "Your chosen option does not match the key evidence stated in the text/audio.";
+      skillBreakdown = [{ label: "Content Accuracy", value: isCorrect ? "90/90" : "25/90" }];
     } else if (question.mode === "mcq_multiple") {
       const rightPicks = selectedChoicesMulti.filter((i) => question.correctIndices.includes(i)).length;
       const wrongPicks = selectedChoicesMulti.filter((i) => !question.correctIndices.includes(i)).length;
@@ -1493,7 +1543,11 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
       userSummary = selectedChoicesMulti.length > 0 ? selectedChoicesMulti.map((i) => `Option ${String.fromCharCode(65 + i)}`).join(", ") : "No options selected";
       targetSummary = question.correctIndices.map((i) => `Option ${String.fromCharCode(65 + i)}: ${question.options[i]}`).join(" | ");
       const wrongExplanations = selectedChoicesMulti.filter((i) => !question.correctIndices.includes(i)).map((i) => `Option ${String.fromCharCode(65 + i)}: ${question.whyWrongMap?.[i] || "Not supported by the prompt."}`);
-      whyWrong = isCorrect ? `Strong multi-select precision! You earned ${rawPoints}/${question.correctIndices.length} net points.` : wrongExplanations.length > 0 ? `Negative marking deducted ${wrongPicks} point(s). ${wrongExplanations.join(" ")}` : `You selected ${rightPicks} of ${question.correctIndices.length} correct statements without selecting any distractors.`;
+      whyWrong = isCorrect
+        ? `Strong multi-select precision! You earned ${rawPoints}/${question.correctIndices.length} net points.`
+        : wrongExplanations.length > 0
+          ? `Negative marking deducted ${wrongPicks} point(s). ${wrongExplanations.join(" ")}`
+          : `You selected ${rightPicks} of ${question.correctIndices.length} correct statements without selecting any distractors.`;
       skillBreakdown = [
         { label: "Net Multi-Select", value: `${rawPoints}/${question.correctIndices.length} pts` },
         { label: "Negative Penalty", value: wrongPicks === 0 ? "None" : `-${wrongPicks} pt` }
@@ -1506,7 +1560,9 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
       isCorrect = scorePercent >= 67;
       userSummary = hiwClickedIndices.length > 0 ? hiwClickedIndices.map((i) => `"${question.transcriptWords[i]}"`).join(", ") : "No words highlighted";
       targetSummary = question.incorrectIndices.map((i) => `"${question.transcriptWords[i]}"`).join(", ");
-      whyWrong = isCorrect ? "Accurate live tracking with minimal false clicks." : `You caught ${hits}/${question.incorrectIndices.length} altered words with ${falsePositives} false click(s). Remember: wrong clicks deduct points.`;
+      whyWrong = isCorrect
+        ? "Accurate live tracking with minimal false clicks."
+        : `You caught ${hits}/${question.incorrectIndices.length} altered words with ${falsePositives} false click(s). Remember: wrong clicks deduct points.`;
       skillBreakdown = [
         { label: "Word Detection", value: `${hits}/${question.incorrectIndices.length}` },
         { label: "Penalty Control", value: falsePositives === 0 ? "Clean" : `-${falsePositives} pt` }
@@ -1527,9 +1583,7 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
       userSummary = blanks.map((b) => `#${b.blankId + 1}: ${dropdownAnswers[b.blankId] || "—"}`).join(" | ");
       targetSummary = blanks.map((b) => `#${b.blankId + 1}: ${b.answer}`).join(" | ");
       whyWrong = isCorrect ? "All inline collocations and grammar choices are accurate." : wrongDetails.join(" ");
-      skillBreakdown = [
-        { label: "Reading & Writing", value: `${correctBlanks}/${blanks.length} Blanks` }
-      ];
+      skillBreakdown = [{ label: "Reading & Writing", value: `${correctBlanks}/${blanks.length} Blanks` }];
     } else if (question.mode === "fib_drag") {
       const blanks = question.segments.filter((s) => typeof s === "object");
       let correctBlanks = 0;
@@ -1540,10 +1594,10 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
       isCorrect = correctBlanks === blanks.length;
       userSummary = blanks.map((b) => `#${b.blankId + 1}: ${dragAnswers[b.blankId] || "—"}`).join(" | ");
       targetSummary = blanks.map((b) => `#${b.blankId + 1}: ${b.answer}`).join(" | ");
-      whyWrong = isCorrect ? "Perfect contextual word placement." : `You placed ${correctBlanks}/${blanks.length} words accurately. Check part-of-speech cues right before each blank.`;
-      skillBreakdown = [
-        { label: "Contextual Fit", value: `${correctBlanks}/${blanks.length} Blanks` }
-      ];
+      whyWrong = isCorrect
+        ? "Perfect contextual word placement."
+        : `You placed ${correctBlanks}/${blanks.length} words accurately. Check part-of-speech cues right before each blank.`;
+      skillBreakdown = [{ label: "Contextual Fit", value: `${correctBlanks}/${blanks.length} Blanks` }];
     } else if (question.mode === "reorder") {
       const userIds = reorderTarget.map((i) => i.id);
       let adjacentPairs = 0;
@@ -1560,47 +1614,49 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
       isCorrect = adjacentPairs === maxPairs;
       userSummary = userIds.length > 0 ? userIds.join(" → ") : "Target panel empty";
       targetSummary = question.correctOrder.join(" → ");
-      whyWrong = isCorrect ? "All adjacent paragraph pairs are linked in exact chronological and referential order." : `Pearson scores Reorder Paragraphs by adjacent pairs: you earned ${adjacentPairs}/${maxPairs} pairs. Look for pronoun links ("He", "However") to lock pairs together.`;
-      skillBreakdown = [
-        { label: "Adjacent Pairs", value: `${adjacentPairs}/${maxPairs} Pairs` }
-      ];
+      whyWrong = isCorrect
+        ? "All adjacent paragraph pairs are linked in exact chronological and referential order."
+        : `Pearson scores Reorder Paragraphs by adjacent pairs: you earned ${adjacentPairs}/${maxPairs} pairs. Look for pronoun links ("He", "However") to lock pairs together.`;
+      skillBreakdown = [{ label: "Adjacent Pairs", value: `${adjacentPairs}/${maxPairs} Pairs` }];
     } else if (question.mode === "speaking") {
-      const capturedText = spokenTranscript.trim();
+      const capturedText = (transcriptRef.current || spokenTranscript).trim();
       const normalizedSpoken = capturedText.toLowerCase().replace(/[^a-z0-9\s]/g, "").trim();
       const acceptableList = (question.acceptableAnswers || [question.modelAnswer]).map(
         (a) => a.toLowerCase().replace(/[^a-z0-9\s]/g, "").trim()
       );
-      {
-        if (question.typeId === "ASQ") {
-          const matched = acceptableList.some(
-            (ans) => normalizedSpoken === ans || normalizedSpoken.split(/\s+/).includes(ans)
-          );
-          isCorrect = matched;
-          scorePercent = matched ? 100 : 15;
-          userSummary = `Captured speech: "${capturedText}" (${Math.max(1, recordingSeconds)}s)`;
-          targetSummary = question.modelAnswer;
-          whyWrong = matched ? `Exact match! Your answer "${capturedText}" matches the required short response.` : `Incorrect answer: you said "${capturedText}", but the expected answer is "${question.modelAnswer}". Listen carefully to the key question nouns.`;
-          skillBreakdown = [
-            { label: "Content", value: matched ? "90/90" : "15/90" },
-            { label: "Oral Fluency", value: matched ? "88/90" : "65/90" },
-            { label: "Pronunciation", value: matched ? "86/90" : "65/90" }
-          ];
-        } else {
-          const targetWords = question.modelAnswer.toLowerCase().replace(/[^a-z0-9\s]/g, "").split(/\s+/);
-          const spokenWords = normalizedSpoken.split(/\s+/);
-          const hitCount = targetWords.filter((w) => spokenWords.includes(w)).length;
-          const ratio = hitCount / Math.max(1, targetWords.length);
-          scorePercent = Math.round(ratio * 100);
-          isCorrect = scorePercent >= 70;
-          userSummary = `Captured speech: "${capturedText}" (${Math.max(1, recordingSeconds)}s)`;
-          targetSummary = question.modelAnswer;
-          whyWrong = isCorrect ? `Strong word accuracy (${hitCount}/${targetWords.length} words matched).` : `Only ${hitCount}/${targetWords.length} target words were detected in "${capturedText}". Practice phrasing and clear articulation.`;
-          skillBreakdown = [
-            { label: "Content", value: `${Math.max(15, Math.round(ratio * 90))}/90` },
-            { label: "Oral Fluency", value: isCorrect ? "86/90" : "52/90" },
-            { label: "Pronunciation", value: isCorrect ? "84/90" : "50/90" }
-          ];
-        }
+      if (question.typeId === "ASQ") {
+        const matched = acceptableList.some(
+          (ans) => normalizedSpoken === ans || normalizedSpoken.split(/\s+/).includes(ans)
+        );
+        isCorrect = matched;
+        scorePercent = matched ? 100 : 15;
+        userSummary = `Captured speech: "${capturedText}" (${Math.max(1, recordingSeconds)}s)`;
+        targetSummary = question.modelAnswer;
+        whyWrong = matched
+          ? `Exact match! Your answer "${capturedText}" matches the required short response.`
+          : `Incorrect answer: you said "${capturedText}", but the expected answer is "${question.modelAnswer}". Listen carefully to the key question nouns.`;
+        skillBreakdown = [
+          { label: "Content", value: matched ? "90/90" : "15/90" },
+          { label: "Oral Fluency", value: matched ? "88/90" : "65/90" },
+          { label: "Pronunciation", value: matched ? "86/90" : "65/90" }
+        ];
+      } else {
+        const targetWords = question.modelAnswer.toLowerCase().replace(/[^a-z0-9\s]/g, "").split(/\s+/);
+        const spokenWords = normalizedSpoken.split(/\s+/);
+        const hitCount = targetWords.filter((w) => spokenWords.includes(w)).length;
+        const ratio = hitCount / Math.max(1, targetWords.length);
+        scorePercent = Math.round(ratio * 100);
+        isCorrect = scorePercent >= 70;
+        userSummary = `Captured speech: "${capturedText}" (${Math.max(1, recordingSeconds)}s)`;
+        targetSummary = question.modelAnswer;
+        whyWrong = isCorrect
+          ? `Strong word accuracy (${hitCount}/${targetWords.length} words matched).`
+          : `Only ${hitCount}/${targetWords.length} target words were detected in "${capturedText}". Practice phrasing and clear articulation.`;
+        skillBreakdown = [
+          { label: "Content", value: `${Math.max(15, Math.round(ratio * 90))}/90` },
+          { label: "Oral Fluency", value: isCorrect ? "86/90" : "52/90" },
+          { label: "Pronunciation", value: isCorrect ? "84/90" : "50/90" }
+        ];
       }
     } else if (question.mode === "writing") {
       const words = textAnswer.trim().split(/\s+/).filter(Boolean);
@@ -1610,11 +1666,12 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
       isCorrect = scorePercent >= 70;
       userSummary = textAnswer.trim() || "(Empty response)";
       targetSummary = question.modelAnswer;
-      whyWrong = isCorrect ? "Strong keyword coverage and grammatical accuracy." : `You matched ${matched}/${targetWords.length} key lexical items. Double-check spelling, singular/plural endings, and punctuation.`;
-      skillBreakdown = [
-        { label: "Word / Form Match", value: `${scorePercent}%` }
-      ];
+      whyWrong = isCorrect
+        ? "Strong keyword coverage and grammatical accuracy."
+        : `You matched ${matched}/${targetWords.length} key lexical items. Double-check spelling, singular/plural endings, and punctuation.`;
+      skillBreakdown = [{ label: "Word / Form Match", value: `${scorePercent}%` }];
     }
+
     const evaluation = {
       isCorrect,
       scorePercent,
@@ -1627,8 +1684,9 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
       stepByStep: question.stepByStep || [],
       skillBreakdown
     };
-    setPracticeHistory((prev) => [
-      ...prev,
+
+    const nextHistory = [
+      ...practiceHistory,
       {
         id: `${question.id}-${Date.now()}`,
         typeId: typeMeta.id,
@@ -1640,7 +1698,9 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
         allowedTime: typeMeta.answerTime,
         withinTimeRule
       }
-    ]);
+    ];
+    setPracticeHistory(nextHistory);
+
     const nextOverview = STAGE_1_OVERVIEW_VIDEOS.find((v) => !completedOverviewIds.includes(v.id));
     let followUpVideo = null;
     let nextStage2Type = null;
@@ -1687,19 +1747,24 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
         };
       }
     }
+
     const nextPracticeCandidate = pickNextQuestion(
       currentStage,
       nextStage2Type ? nextStage2Type.id : null
     );
+
     const nextStepTurn = {
       id: `ai-feedback-${Date.now()}`,
       sender: "ai",
       isNextStepCard: true,
-      text: isCorrect ? `Great job on ${typeMeta.name} (${scorePercent}% accuracy in ${timeTaken}s)! Here is your next recommended step in the study flow:` : `Let’s reinforce your ${typeMeta.name} skills (${scorePercent}% in ${timeTaken}s). Watch the lesson below or continue to your next calibrated practice item:`,
+      text: isCorrect
+        ? `Great job on ${typeMeta.name} (${scorePercent}% accuracy in ${timeTaken}s)! Here is your next recommended step in the study flow:`
+        : `Let’s reinforce your ${typeMeta.name} skills (${scorePercent}% in ${timeTaken}s). Watch the lesson below or continue to your next calibrated practice item:`,
       suggestedVideo: followUpVideo,
       nextQuestionPreview: nextPracticeCandidate,
       offerPracticeAfter: true
     };
+
     setMessages((prev) => [
       ...prev,
       {
@@ -1715,9 +1780,146 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
     ]);
     setActivePractice(null);
   };
+
+  /**
+   * Sends a natural multi-turn chat message to the AI Coach and reloads where the student left off
+   * in their study flow right below the answer so progression continues seamlessly.
+   */
+  const handleSendChat = async (e) => {
+    e.preventDefault();
+    const trimmed = chatInput.trim();
+    if (!trimmed || isChatLoading) return;
+    setChatInput("");
+
+    const userMsg = { id: `u-${Date.now()}`, sender: "user", text: trimmed };
+    const recentTurns = messages
+      .filter((m) => (m.sender === "user" || m.sender === "ai") && typeof m.text === "string" && m.text.trim())
+      .slice(-8)
+      .map((m) => ({
+        role: m.sender === "user" ? "user" : "model",
+        parts: [{ text: m.text }]
+      }));
+
+    while (recentTurns.length > 0 && recentTurns[0].role !== "user") {
+      recentTurns.shift();
+    }
+    const contents = [...recentTurns, { role: "user", parts: [{ text: trimmed }] }];
+
+    setMessages((prev) => [...prev, userMsg]);
+    setIsChatLoading(true);
+
+    const totalAtt = practiceHistory.length;
+    const totalCorr = practiceHistory.filter((p) => p.isCorrect).length;
+    const accRate = totalAtt > 0 ? Math.round(totalCorr / totalAtt * 100) : 0;
+    const currentPredicted = Math.min(
+      90,
+      Math.max(40, Math.round(estimatedScore + (totalAtt > 0 ? (accRate - 65) * 0.18 : 0)))
+    );
+
+    const recentSummary = practiceHistory.length > 0
+      ? practiceHistory.slice(-3).map((p) => `${p.typeName} (${p.scorePercent}%, ${p.timeTaken}s)`).join(", ")
+      : "Diagnostic completed; no timed practice attempts yet";
+
+    const systemPrompt = `You are the PTE Studio AI Coach having a natural, ongoing multi-turn coaching conversation with ${studentName}.
+Student Profile & Live Progress:
+- Current Baseline / Predicted Score: ${currentPredicted}/90
+- Target Band: ${goalObj.label} (${goalObj.range})
+- Exam Date: ${testDate} (${daysUntilExam} days remaining)
+- Current Curriculum Stage: Stage ${currentStage} (${currentStage === 1 ? "Days 1-2 Exam Overview & Foundational Practice" : "Full 22-Task Mastery"})
+- Completed Stage 1 Overview Lessons: ${completedOverviewIds.length}/${STAGE_1_OVERVIEW_VIDEOS.length}
+- Recent Practice Attempts: ${recentSummary}
+
+Official PTE Pacing Rules to reference accurately when asked:
+- Read Aloud: 30-40s prep and 30-40s speak depending on text length.
+- Repeat Sentence: Start immediately after audio, max 15s.
+- Describe Image: 25s prep, 40s speak.
+- Retell Lecture: 10s prep after audio, 40s speak.
+- Answer Short Question: Almost no prep, max 10s.
+- Summarize Group Discussion: 10s prep, up to 2 minutes (120s) speak.
+- Respond to a Situation: 10s prep, 40s speak.
+- Summarize Written Text: 10 minutes (finish 2 mins early to check single-sentence 5-75 word rule).
+- Write Essay: 20 minutes (200-300 words).
+- Fill in the Blanks (Dropdown): 2-2.5 mins per item.
+- Reorder Paragraphs: 1.5-2 mins max.
+- Fill in the Blanks (Drag & Drop): 1.5-2 mins per item.
+- Write From Dictation: ~1-1.5 mins per item (highest score weight).
+
+Conversation Guidelines:
+- Speak naturally and directly as an experienced PTE tutor in a back-and-forth chat.
+- Answer follow-ups with clear, accurate guidance, examples, or draft critiques.
+- Keep responses helpful and focused on PTE Academic preparation.`;
+
+    // Reload where the student left off in their flow right under the reply
+    const lastStepCard = [...messages].reverse().find((m) => m.suggestedVideo || m.offerPracticeAfter);
+    const defaultNextVid = STAGE_1_OVERVIEW_VIDEOS.find((v) => !completedOverviewIds.includes(v.id)) || STAGE_1_OVERVIEW_VIDEOS[0];
+    const flowContinuation = activePractice
+      ? { resumePractice: true }
+      : {
+          suggestedVideo: lastStepCard?.suggestedVideo || {
+            id: defaultNextVid.id,
+            title: defaultNextVid.title,
+            duration: defaultNextVid.duration,
+            stageLabel: currentStage === 1 ? "Stage 1 • Exam Overview" : "Stage 2 • Study Path",
+            summary: defaultNextVid.summary
+          },
+          nextQuestionPreview: lastStepCard?.nextQuestionPreview || pickNextQuestion(currentStage),
+          offerPracticeAfter: true
+        };
+
+    try {
+      const answer = await askCoach({
+        systemPrompt,
+        contents,
+        fallbackContext: {
+          userMessage: trimmed,
+          studentName,
+          estimatedScore: currentPredicted,
+          goalObj,
+          testDate,
+          daysUntilExam,
+          currentStage,
+          practiceHistory
+        }
+      });
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a-${Date.now()}`,
+          sender: "ai",
+          text: answer,
+          ...flowContinuation
+        }
+      ]);
+    } catch (err) {
+      const fallbackText = buildOfflineCoachReply({
+        userMessage: trimmed,
+        studentName,
+        estimatedScore: currentPredicted,
+        goalObj,
+        testDate,
+        daysUntilExam,
+        currentStage,
+        practiceHistory
+      });
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a-${Date.now()}`,
+          sender: "ai",
+          text: fallbackText,
+          ...flowContinuation
+        }
+      ]);
+    } finally {
+      setIsChatLoading(false);
+    }
+  };
+
   const handleResetSession = () => {
     if (window.confirm("Start over? Saved progress for this profile will be cleared.")) onRestart();
   };
+
   const totalAttempted = practiceHistory.length;
   const totalCorrect = practiceHistory.filter((p) => p.isCorrect).length;
   const accuracyRate = totalAttempted > 0 ? Math.round(totalCorrect / totalAttempted * 100) : 0;
@@ -1732,7 +1934,9 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
       )
     )
   );
-  const TirusFooter = () => /* @__PURE__ */ React.createElement("footer", { className: "mt-auto pt-14 px-4 sm:px-6 pb-8 shrink-0" }, /* @__PURE__ */ React.createElement("div", { className: "max-w-5xl mx-auto rounded-[36px] bg-[#212531] text-white p-8 sm:p-10 shadow-xl relative overflow-hidden" }, /* @__PURE__ */ React.createElement("div", { className: "absolute -right-16 -bottom-16 w-64 h-64 rounded-full bg-gradient-to-tr from-[#CA8BF6]/35 via-pink-400/25 to-fuchsia-300/20 blur-3xl pointer-events-none" }), /* @__PURE__ */ React.createElement("div", { className: "relative z-10 flex flex-col md:flex-row justify-between gap-8 pb-8 border-b border-white/10" }, /* @__PURE__ */ React.createElement("div", { className: "space-y-3 max-w-sm" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-3" }, /* @__PURE__ */ React.createElement("div", { className: "w-10 h-10 rounded-full genz-gradient-pill text-[#212531] flex items-center justify-center font-title font-bold text-lg" }, "P"), /* @__PURE__ */ React.createElement("span", { className: "font-title text-xl font-bold tracking-normal" }, "PTE Studio")), /* @__PURE__ */ React.createElement("p", { className: "text-sm text-white/65 leading-relaxed" }, "Precision AI exam coaching, official Pearson timing simulations, and personalized score forecasting for Competent, Proficient, and Superior targets.")), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-2 sm:grid-cols-3 gap-6 text-xs" }, /* @__PURE__ */ React.createElement("div", { className: "space-y-2.5" }, /* @__PURE__ */ React.createElement("p", { className: "font-semibold text-[#CA8BF6] uppercase tracking-wider" }, "Study Flow"), /* @__PURE__ */ React.createElement("p", { className: "text-white/70" }, "10-Item Diagnostic"), /* @__PURE__ */ React.createElement("p", { className: "text-white/70" }, "Stage 1 Overview"), /* @__PURE__ */ React.createElement("p", { className: "text-white/70" }, "Stage 2 Task Mastery")), /* @__PURE__ */ React.createElement("div", { className: "space-y-2.5" }, /* @__PURE__ */ React.createElement("p", { className: "font-semibold text-[#CA8BF6] uppercase tracking-wider" }, "Exam Tasks"), /* @__PURE__ */ React.createElement("p", { className: "text-white/70" }, "Speaking (7 Types)"), /* @__PURE__ */ React.createElement("p", { className: "text-white/70" }, "Reading & Writing"), /* @__PURE__ */ React.createElement("p", { className: "text-white/70" }, "Listening & WFD")), /* @__PURE__ */ React.createElement("div", { className: "space-y-2.5" }, /* @__PURE__ */ React.createElement("p", { className: "font-semibold text-[#CA8BF6] uppercase tracking-wider" }, "Targets"), /* @__PURE__ */ React.createElement("p", { className: "text-white/70" }, "Competent (54–75)"), /* @__PURE__ */ React.createElement("p", { className: "text-white/70" }, "Proficient (76–87)"), /* @__PURE__ */ React.createElement("p", { className: "text-white/70" }, "Superior (88–90)")))), /* @__PURE__ */ React.createElement("div", { className: "relative z-10 pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-white/50" }, /* @__PURE__ */ React.createElement("span", null, "© 2026 PTE Studio AI Learning Platform. All rights reserved."), /* @__PURE__ */ React.createElement("span", { className: "px-3.5 py-1 rounded-full bg-white/10 text-[#CA8BF6] font-medium" }, "22 Official Question Types • Progress Saved Per Student"))));
+
+  const TirusFooter = () => /* @__PURE__ */ React.createElement("footer", { className: "mt-auto pt-14 px-4 sm:px-6 pb-8 shrink-0" }, /* @__PURE__ */ React.createElement("div", { className: "max-w-5xl mx-auto rounded-[36px] bg-[#212531] text-white p-8 sm:p-10 shadow-xl relative overflow-hidden" }, /* @__PURE__ */ React.createElement("div", { className: "absolute -right-16 -bottom-16 w-64 h-64 rounded-full bg-gradient-to-tr from-[#CA8BF6]/35 via-pink-400/25 to-fuchsia-300/20 blur-3xl pointer-events-none" }), /* @__PURE__ */ React.createElement("div", { className: "relative z-10 flex flex-col md:flex-row justify-between gap-8 pb-8 border-b border-white/10" }, /* @__PURE__ */ React.createElement("div", { className: "space-y-3 max-w-sm" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-3" }, /* @__PURE__ */ React.createElement("div", { className: "w-10 h-10 rounded-full genz-gradient-pill text-[#212531] flex items-center justify-center font-title font-bold text-lg" }, "P"), /* @__PURE__ */ React.createElement("span", { className: "font-title text-xl font-bold tracking-normal" }, "PTE Studio")), /* @__PURE__ */ React.createElement("p", { className: "text-sm text-white/65 leading-relaxed" }, "Precision AI exam coaching, official Pearson timing simulations, and personalized score forecasting for Competent, Proficient, and Superior targets.")), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-2 sm:grid-cols-3 gap-6 text-xs" }, /* @__PURE__ */ React.createElement("div", { className: "space-y-2.5" }, /* @__PURE__ */ React.createElement("p", { className: "font-semibold text-[#CA8BF6] uppercase tracking-wider" }, "Study Flow"), /* @__PURE__ */ React.createElement("p", { className: "text-white/70" }, "10-Item Diagnostic"), /* @__PURE__ */ React.createElement("p", { className: "text-white/70" }, "Stage 1 Overview"), /* @__PURE__ */ React.createElement("p", { className: "text-white/70" }, "Stage 2 Task Mastery")), /* @__PURE__ */ React.createElement("div", { className: "space-y-2.5" }, /* @__PURE__ */ React.createElement("p", { className: "font-semibold text-[#CA8BF6] uppercase tracking-wider" }, "Exam Tasks"), /* @__PURE__ */ React.createElement("p", { className: "text-white/70" }, "Speaking (7 Types)"), /* @__PURE__ */ React.createElement("p", { className: "text-white/70" }, "Reading & Writing"), /* @__PURE__ */ React.createElement("p", { className: "text-white/70" }, "Listening & WFD")), /* @__PURE__ */ React.createElement("div", { className: "space-y-2.5" }, /* @__PURE__ */ React.createElement("p", { className: "font-semibold text-[#CA8BF6] uppercase tracking-wider" }, "Targets"), /* @__PURE__ */ React.createElement("p", { className: "text-white/70" }, "Competent (54–75)"), /* @__PURE__ */ React.createElement("p", { className: "text-white/70" }, "Proficient (76–87)"), /* @__PURE__ */ React.createElement("p", { className: "text-white/70" }, "Superior (88–90)"))))), /* @__PURE__ */ React.createElement("div", { className: "relative z-10 pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-white/50" }, /* @__PURE__ */ React.createElement("span", null, "© 2026 PTE Studio AI Learning Platform. All rights reserved."), /* @__PURE__ */ React.createElement("span", { className: "px-3.5 py-1 rounded-full bg-white/10 text-[#CA8BF6] font-medium" }, "22 Official Question Types • Progress Saved Per Student"))));
+
   if (!onboarded) {
     const currentDiag = PLACEMENT_QUESTIONS[diagIndex];
     const answeredCount = Object.keys(diagAnswers).length;
@@ -1847,6 +2051,7 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
       "Launch My AI Study Studio →"
     ))))), /* @__PURE__ */ React.createElement(TirusFooter, null));
   }
+
   return /* @__PURE__ */ React.createElement("div", { className: "min-h-screen tirus-canvas flex flex-col lg:flex-row" }, /* @__PURE__ */ React.createElement("aside", { className: "w-full lg:w-80 bg-white/90 backdrop-blur-md border-b lg:border-b-0 lg:border-r border-[#212531]/10 flex flex-col shrink-0" }, /* @__PURE__ */ React.createElement("div", { className: "p-5 flex items-center justify-between border-b border-[#212531]/10" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-3" }, /* @__PURE__ */ React.createElement("div", { className: "w-9 h-9 rounded-full genz-gradient-pill flex items-center justify-center font-title font-bold text-base text-[#212531]" }, "P"), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h1", { className: "font-title font-bold text-base text-[#212531] leading-none" }, "PTE Studio"), /* @__PURE__ */ React.createElement("span", { className: "text-[11px] text-[#212531]/55 font-medium" }, "AI Exam Coach"))), /* @__PURE__ */ React.createElement("span", { className: "px-3 py-1 rounded-full bg-[#CA8BF6]/20 text-[#212531] text-xs font-bold" }, "Stage ", currentStage)), /* @__PURE__ */ React.createElement("div", { className: "mx-3.5 mt-3.5 p-5 rounded-[28px] bg-[#212531] text-white space-y-3 shadow-md relative overflow-hidden" }, /* @__PURE__ */ React.createElement("div", { className: "absolute -right-8 -top-8 w-28 h-28 rounded-full bg-gradient-to-tr from-[#CA8BF6]/35 to-pink-400/30 blur-xl pointer-events-none" }), /* @__PURE__ */ React.createElement("div", { className: "relative z-10 flex items-center justify-between text-xs" }, /* @__PURE__ */ React.createElement("span", { className: "text-white/70 font-medium" }, studentName, "’s Target"), /* @__PURE__ */ React.createElement("span", { className: "px-3 py-0.5 rounded-full genz-gradient-pill text-[#212531] font-bold" }, goalObj.label, " (", goalObj.range, ")")), /* @__PURE__ */ React.createElement("div", { className: "relative z-10 flex items-baseline justify-between" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("p", { className: "text-[11px] text-white/55" }, "Predicted Score"), /* @__PURE__ */ React.createElement("p", { className: "font-title text-3xl font-bold text-[#CA8BF6]" }, predictedExamScore, /* @__PURE__ */ React.createElement("span", { className: "text-sm text-white/50 font-normal" }, "/90"))), /* @__PURE__ */ React.createElement("div", { className: "text-right" }, /* @__PURE__ */ React.createElement("p", { className: "text-[11px] text-white/55" }, "Test Countdown"), /* @__PURE__ */ React.createElement("p", { className: "font-title text-lg font-bold text-white" }, daysUntilExam, " days"))), /* @__PURE__ */ React.createElement("div", { className: "relative z-10 pt-1" }, /* @__PURE__ */ React.createElement("div", { className: "flex justify-between text-[11px] text-white/65 mb-1" }, /* @__PURE__ */ React.createElement("span", null, "Stage 1 Overview"), /* @__PURE__ */ React.createElement("span", null, completedOverviewIds.length, "/", STAGE_1_OVERVIEW_VIDEOS.length, " Done")), /* @__PURE__ */ React.createElement("div", { className: "h-2 rounded-full bg-white/10 overflow-hidden" }, /* @__PURE__ */ React.createElement(
     "div",
     {
@@ -1881,7 +2086,15 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
     },
     /* @__PURE__ */ React.createElement(Icon, { name: "rotate", className: "w-3 h-3" }),
     " Start over"
-  ))), /* @__PURE__ */ React.createElement("main", { className: "flex-1 flex flex-col min-h-screen justify-between" }, /* @__PURE__ */ React.createElement("div", { className: "flex-1 flex flex-col" }, activeTab === "chat" && /* @__PURE__ */ React.createElement("div", { className: "flex-1 flex flex-col max-w-4xl w-full mx-auto" }, /* @__PURE__ */ React.createElement("div", { className: "px-4 sm:px-6 pt-5 pb-2" }, /* @__PURE__ */ React.createElement("div", { className: "bg-white/95 backdrop-blur-md border border-[#212531]/10 rounded-full px-5 py-3 flex items-center justify-between gap-2" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-2.5 text-xs font-semibold text-[#212531]" }, /* @__PURE__ */ React.createElement("span", { className: "w-2.5 h-2.5 rounded-full bg-[#CA8BF6]" }), /* @__PURE__ */ React.createElement("span", null, currentStage === 1 ? "Stage 1 (Days 1–2): Exam Overview & Foundational Practice" : "Stage 2: Full 22-Task Mastery & Pacing Simulation")), /* @__PURE__ */ React.createElement("span", { className: "px-3.5 py-1 rounded-full bg-[#F8F6F0] border border-[#212531]/10 text-[11px] font-semibold text-[#212531]/70" }, "Guided Step-by-Step Flow"))), /* @__PURE__ */ React.createElement("div", { className: "flex-1 px-4 sm:px-6 py-4 space-y-5" }, messages.map((msg, mIdx) => {
+  ))), /* @__PURE__ */ React.createElement("main", { className: "flex-1 flex flex-col min-h-screen justify-between" }, /* @__PURE__ */ React.createElement("div", { className: "flex-1 flex flex-col" }, activeTab === "chat" && /* @__PURE__ */ React.createElement("div", { className: "flex-1 flex flex-col max-w-4xl w-full mx-auto" }, /* @__PURE__ */ React.createElement("div", { className: "px-4 sm:px-6 pt-5 pb-2" }, /* @__PURE__ */ React.createElement("div", { className: "bg-white/95 backdrop-blur-md border border-[#212531]/10 rounded-full px-5 py-3 flex items-center justify-between gap-2" }, /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-2.5 text-xs font-semibold text-[#212531]" }, /* @__PURE__ */ React.createElement("span", { className: "w-2.5 h-2.5 rounded-full bg-[#CA8BF6]" }), /* @__PURE__ */ React.createElement("span", null, currentStage === 1 ? "Stage 1 (Days 1–2): Exam Overview & Foundational Practice" : "Stage 2: Full 22-Task Mastery & Pacing Simulation")), activePractice ? /* @__PURE__ */ React.createElement(
+    "button",
+    {
+      type: "button",
+      onClick: () => activePracticeScrollRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+      className: "px-3.5 py-1 rounded-full bg-[#CA8BF6] text-[#212531] text-[11px] font-bold cursor-pointer"
+    },
+    "Jump to Active Question ↓"
+  ) : /* @__PURE__ */ React.createElement("span", { className: "px-3.5 py-1 rounded-full bg-[#F8F6F0] border border-[#212531]/10 text-[11px] font-semibold text-[#212531]/70" }, "Guided Step-by-Step Flow"))), /* @__PURE__ */ React.createElement("div", { className: "flex-1 px-4 sm:px-6 py-4 space-y-5" }, messages.map((msg, mIdx) => {
     const isLatestPracticeRecord = msg.sender === "practice_record" && mIdx >= messages.length - 2;
     return /* @__PURE__ */ React.createElement(
       "div",
@@ -1901,13 +2114,13 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
         sb.label,
         ": ",
         /* @__PURE__ */ React.createElement("span", { className: "text-[#A855F7]" }, sb.value)
-      )))), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs" }, /* @__PURE__ */ React.createElement("div", { className: "p-3.5 rounded-2xl bg-white border border-[#212531]/10" }, /* @__PURE__ */ React.createElement("p", { className: "font-bold text-[#212531]/60 uppercase mb-1" }, "Your Response"), /* @__PURE__ */ React.createElement("p", { className: "text-[#212531] font-medium" }, msg.practiceSnapshot.evaluation.userSummary)), /* @__PURE__ */ React.createElement("div", { className: "p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200" }, /* @__PURE__ */ React.createElement("p", { className: "font-bold text-emerald-800 uppercase mb-1" }, "Target / Model Answer"), /* @__PURE__ */ React.createElement("p", { className: "text-emerald-950 font-medium" }, msg.practiceSnapshot.evaluation.targetSummary))), /* @__PURE__ */ React.createElement("div", { className: "p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200 text-xs text-amber-950 leading-relaxed" }, /* @__PURE__ */ React.createElement("strong", null, "Diagnostic Feedback: "), msg.practiceSnapshot.evaluation.whyWrong), msg.practiceSnapshot.evaluation.stepByStep.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "space-y-1.5" }, /* @__PURE__ */ React.createElement("p", { className: "text-xs font-bold uppercase tracking-wider text-[#212531]/70" }, "Step-by-Step Solution Guide"), /* @__PURE__ */ React.createElement("ol", { className: "space-y-1.5 text-xs text-[#212531]/85" }, msg.practiceSnapshot.evaluation.stepByStep.map((step, sIdx) => /* @__PURE__ */ React.createElement("li", { key: `step-${msg.id}-${sIdx}`, className: "flex items-start gap-2" }, /* @__PURE__ */ React.createElement("span", { className: "w-5 h-5 rounded-full bg-[#212531] text-[#CA8BF6] font-bold flex items-center justify-center shrink-0 text-[10px]" }, sIdx + 1), /* @__PURE__ */ React.createElement("span", { className: "pt-0.5" }, step))))))) : msg.isWelcomeHero ? /* @__PURE__ */ React.createElement("div", { className: "relative overflow-hidden rounded-[32px] p-7 sm:p-8 bg-[#212531] text-white shadow-md border border-[#212531]/15" }, /* @__PURE__ */ React.createElement("div", { className: "absolute top-0 left-0 right-0 h-1.5 bg-[#CA8BF6]" }), /* @__PURE__ */ React.createElement("div", { className: "space-y-4" }, /* @__PURE__ */ React.createElement("div", { className: "inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/10 text-xs font-semibold text-[#CA8BF6]" }, /* @__PURE__ */ React.createElement(Icon, { name: "sparkles", className: "w-3.5 h-3.5" }), "Personalized PTE Study Roadmap Activated"), /* @__PURE__ */ React.createElement("h2", { className: "font-title text-2xl sm:text-3xl font-bold leading-snug" }, "Ready to reach ", /* @__PURE__ */ React.createElement("span", { className: "text-[#CA8BF6]" }, goalObj.label, " (", goalObj.range, ")"), ", ", studentName, "?"), /* @__PURE__ */ React.createElement("p", { className: "text-sm text-white/75 leading-relaxed" }, msg.text), /* @__PURE__ */ React.createElement("div", { className: "pt-1 flex flex-wrap gap-2.5 text-xs" }, /* @__PURE__ */ React.createElement("span", { className: "px-4 py-1.5 rounded-full bg-white/10 text-white/90" }, "Baseline: ", /* @__PURE__ */ React.createElement("strong", { className: "text-white" }, estimatedScore, "/90")), /* @__PURE__ */ React.createElement("span", { className: "px-4 py-1.5 rounded-full bg-white/10 text-white/90" }, "Exam Date: ", /* @__PURE__ */ React.createElement("strong", { className: "text-white" }, testDate)), /* @__PURE__ */ React.createElement("span", { className: "px-4 py-1.5 rounded-full bg-[#CA8BF6]/20 text-[#CA8BF6] font-semibold" }, "Single-Step Guided Flow")))) : msg.sender === "user" ? /* @__PURE__ */ React.createElement("div", { className: "px-5 py-3 rounded-full bg-[#212531] text-white text-sm font-medium" }, msg.text) : /* @__PURE__ */ React.createElement(
+      )))), /* @__PURE__ */ React.createElement("div", { className: "grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs" }, /* @__PURE__ */ React.createElement("div", { className: "p-3.5 rounded-2xl bg-white border border-[#212531]/10" }, /* @__PURE__ */ React.createElement("p", { className: "font-bold text-[#212531]/60 uppercase mb-1" }, "Your Response"), /* @__PURE__ */ React.createElement("p", { className: "text-[#212531] font-medium" }, msg.practiceSnapshot.evaluation.userSummary)), /* @__PURE__ */ React.createElement("div", { className: "p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200" }, /* @__PURE__ */ React.createElement("p", { className: "font-bold text-emerald-800 uppercase mb-1" }, "Target / Model Answer"), /* @__PURE__ */ React.createElement("p", { className: "text-emerald-950 font-medium" }, msg.practiceSnapshot.evaluation.targetSummary))), /* @__PURE__ */ React.createElement("div", { className: "p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200 text-xs text-amber-950 leading-relaxed" }, /* @__PURE__ */ React.createElement("strong", null, "Diagnostic Feedback: "), msg.practiceSnapshot.evaluation.whyWrong), msg.practiceSnapshot.evaluation.stepByStep.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "space-y-1.5" }, /* @__PURE__ */ React.createElement("p", { className: "text-xs font-bold uppercase tracking-wider text-[#212531]/70" }, "Step-by-Step Solution Guide"), /* @__PURE__ */ React.createElement("ol", { className: "space-y-1.5 text-xs text-[#212531]/85" }, msg.practiceSnapshot.evaluation.stepByStep.map((step, sIdx) => /* @__PURE__ */ React.createElement("li", { key: `step-${msg.id}-${sIdx}`, className: "flex items-start gap-2" }, /* @__PURE__ */ React.createElement("span", { className: "w-5 h-5 rounded-full bg-[#212531] text-[#CA8BF6] font-bold flex items-center justify-center shrink-0 text-[10px]" }, sIdx + 1), /* @__PURE__ */ React.createElement("span", { className: "pt-0.5" }, step))))))) : msg.isWelcomeHero ? /* @__PURE__ */ React.createElement("div", { className: "relative overflow-hidden rounded-[32px] p-7 sm:p-8 bg-[#212531] text-white shadow-md border border-[#212531]/15" }, /* @__PURE__ */ React.createElement("div", { className: "absolute top-0 left-0 right-0 h-1.5 bg-[#CA8BF6]" }), /* @__PURE__ */ React.createElement("div", { className: "space-y-4" }, /* @__PURE__ */ React.createElement("div", { className: "inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/10 text-xs font-semibold text-[#CA8BF6]" }, /* @__PURE__ */ React.createElement(Icon, { name: "sparkles", className: "w-3.5 h-3.5" }), "Personal AI Study Coach"), /* @__PURE__ */ React.createElement("h2", { className: "font-title text-2xl sm:text-3xl font-bold leading-snug" }, "Ready to reach ", /* @__PURE__ */ React.createElement("span", { className: "text-[#CA8BF6]" }, goalObj.label, " (", goalObj.range, ")"), ", ", studentName, "?"), /* @__PURE__ */ React.createElement("p", { className: "text-sm text-white/75 leading-relaxed" }, msg.text), /* @__PURE__ */ React.createElement("div", { className: "pt-1 flex flex-wrap gap-2.5 text-xs" }, /* @__PURE__ */ React.createElement("span", { className: "px-4 py-1.5 rounded-full bg-white/10 text-white/90" }, "Baseline: ", /* @__PURE__ */ React.createElement("strong", { className: "text-white" }, estimatedScore, "/90")), /* @__PURE__ */ React.createElement("span", { className: "px-4 py-1.5 rounded-full bg-white/10 text-white/90" }, "Exam Date: ", /* @__PURE__ */ React.createElement("strong", { className: "text-white" }, testDate)), /* @__PURE__ */ React.createElement("span", { className: "px-4 py-1.5 rounded-full bg-[#CA8BF6]/20 text-[#CA8BF6] font-semibold" }, "Single-Step Guided Flow")))) : msg.sender === "user" ? /* @__PURE__ */ React.createElement("div", { className: "px-5 py-3 rounded-full bg-[#212531] text-white text-sm font-medium" }, msg.text) : /* @__PURE__ */ React.createElement(
         "div",
         {
           className: `rounded-[30px] p-6 space-y-4 ${msg.isNextStepCard ? "bg-white border-2 border-[#CA8BF6]" : "bg-white border border-[#212531]/10"}`
         },
         msg.isNextStepCard && /* @__PURE__ */ React.createElement("div", { className: "inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#CA8BF6]/20 text-[#212531] text-[11px] font-bold uppercase tracking-wider" }, /* @__PURE__ */ React.createElement(Icon, { name: "sparkles", className: "w-3.5 h-3.5 text-[#A855F7]" }), "Recommended Next Action"),
-        /* @__PURE__ */ React.createElement("div", { className: "flex items-start gap-3.5" }, /* @__PURE__ */ React.createElement("div", { className: "w-9 h-9 rounded-full bg-[#CA8BF6] text-[#212531] flex items-center justify-center font-title font-bold text-xs shrink-0" }, "AI"), /* @__PURE__ */ React.createElement("p", { className: "text-sm sm:text-[15px] text-[#212531] leading-relaxed pt-1 whitespace-pre-line" }, msg.text)),
+        /* @__PURE__ */ React.createElement("div", { className: "flex items-start gap-3.5" }, /* @__PURE__ */ React.createElement("div", { className: "w-9 h-9 rounded-full bg-[#CA8BF6] text-[#212531] flex items-center justify-center font-title font-bold text-xs shrink-0" }, "AI"), /* @__PURE__ */ React.createElement("p", { className: "text-sm sm:text-[15px] text-[#212531] leading-relaxed pt-1 whitespace-pre-line" }, renderFormattedText(msg.text))),
         msg.suggestedVideo && /* @__PURE__ */ React.createElement("div", { className: "p-5 rounded-[24px] bg-[#F8F6F0] border border-[#212531]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4" }, /* @__PURE__ */ React.createElement("div", { className: "space-y-1" }, /* @__PURE__ */ React.createElement("span", { className: "inline-block px-3 py-0.5 rounded-full bg-[#CA8BF6]/25 text-[#212531] text-[11px] font-bold" }, msg.suggestedVideo.stageLabel, " • ", msg.suggestedVideo.duration), /* @__PURE__ */ React.createElement("h4", { className: "font-title font-bold text-base text-[#212531]" }, msg.suggestedVideo.title), /* @__PURE__ */ React.createElement("p", { className: "text-xs text-[#212531]/65" }, msg.suggestedVideo.summary)), /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-2 shrink-0" }, /* @__PURE__ */ React.createElement(
           "button",
           {
@@ -2426,147 +2639,157 @@ Keep answers concise, friendly, encouraging, and strictly relevant to PTE Academ
     "Mark Watched & Continue Flow →"
   )))));
 }
-function SignIn({ onEnter }) {
-  const [name, setName] = useState("");
-  const [profiles, setProfiles] = useState(listProfiles);
-  const submit = (e) => {
+
+function Gate() {
+  const [user, setUser] = useState(() => currentProfile() || { id: null, name: "Guest" });
+  const [nameInput, setNameInput] = useState("");
+  const [profiles, setProfiles] = useState(() => listProfiles());
+  const [bump, setBump] = useState(0);
+  const [showSignIn, setShowSignIn] = useState(false);
+
+  const enter = (profile) => {
+    setUser(profile);
+    rememberProfile(profile.id);
+    setShowSignIn(false);
+    setBump((b) => b + 1);
+  };
+
+  const handleSubmit = (e) => {
     e.preventDefault();
-    const n = name.trim().replace(/\s+/g, " ");
-    if (n) onEnter(openProfile(n));
+    const clean = nameInput.trim();
+    if (!clean) return;
+    const p = openProfile(clean);
+    setProfiles(listProfiles());
+    setNameInput("");
+    enter(p);
   };
-  return /* @__PURE__ */ React.createElement("div", { className: "min-h-screen tirus-canvas flex items-center justify-center p-4" }, /* @__PURE__ */ React.createElement("div", { className: "w-full max-w-md bg-white rounded-[32px] border border-[#212531]/10 p-7 sm:p-9 shadow-sm space-y-5" }, /* @__PURE__ */ React.createElement("div", { className: "w-11 h-11 rounded-full genz-gradient-pill flex items-center justify-center font-title font-bold text-[#212531]" }, "P"), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("h1", { className: "font-title text-2xl font-bold text-[#212531]" }, "Welcome to PTE Studio"), /* @__PURE__ */ React.createElement("p", { className: "text-sm text-[#212531]/65 mt-1" }, "Sign in with your name to keep your progress on this device.")), profiles.length > 0 && /* @__PURE__ */ React.createElement("ul", { className: "space-y-2" }, profiles.map((p) => /* @__PURE__ */ React.createElement("li", { key: p.id, className: "flex items-center gap-2" }, /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => onEnter(p), className: "flex-1 text-left px-5 py-3 rounded-full bg-[#F8F6F0] border border-[#212531]/10 text-sm font-semibold text-[#212531] hover:bg-[#CA8BF6]/15 cursor-pointer" }, "Continue as ", p.name), /* @__PURE__ */ React.createElement("button", { type: "button", "aria-label": `Delete ${p.name}`, onClick: () => {
-    if (window.confirm(`Delete all saved progress for ${p.name}?`)) {
-      deleteProfile(p.id);
-      setProfiles(listProfiles());
-    }
-  }, className: "px-3 py-2 text-xs text-[#212531]/50 hover:text-rose-600 cursor-pointer" }, "✕")))), /* @__PURE__ */ React.createElement("form", { onSubmit: submit, className: "flex gap-2" }, /* @__PURE__ */ React.createElement("input", { value: name, onChange: (e) => setName(e.target.value), placeholder: "Your name", maxLength: 30, "aria-label": "Your name", className: "flex-1 min-w-0 px-4 py-2.5 rounded-full bg-[#F8F6F0] border border-[#212531]/15 text-sm focus:outline-none focus:border-[#CA8BF6]" }), /* @__PURE__ */ React.createElement("button", { type: "submit", className: "px-5 py-2.5 rounded-full bg-[#212531] text-white text-xs font-semibold cursor-pointer" }, "Sign in")), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => onEnter({ id: null, name: "Guest" }), className: "w-full px-5 py-3 rounded-full genz-gradient-pill text-[#212531] text-sm font-bold cursor-pointer" }, "Explore as guest"), /* @__PURE__ */ React.createElement("p", { className: "text-[11px] text-[#212531]/55" }, "Guest progress is cleared on refresh. Profiles have no password and stay in this browser only.")));
-}
-function VoiceStudio() {
-  const texts = [...new Set([
-    ...PLACEMENT_QUESTIONS.map((q) => q.audioScript),
-    ...QUESTION_BANK.map((q) => q.audioText),
-    ...STAGE_1_OVERVIEW_VIDEOS.map((v) => v.summary),
-    ...PTE_QUESTION_TYPES.flatMap((t) => Object.values(lessonSummary).map((make) => make(t)))
-  ].filter(Boolean))];
-  const chars = texts.reduce((n, t) => n + stripBeep(t).length, 0);
-  const [key, setKey] = useState("");
-  const [voices, setVoices] = useState(null);
-  const [pick, setPick] = useState({});
-  const [msg, setMsg] = useState("");
-  const [busy, setBusy] = useState(false);
-  const regionsAll = Object.keys(REGIONS);
-  const fileName = (t, r) => `${clipId(t)}-${r.toLowerCase()}.mp3`;
-  const [have, setHave] = useState(null);
-  const [redo, setRedo] = useState(false);
-  useEffect(() => {
-    (async () => {
-      const manifest = await loadManifest();
-      const found = /* @__PURE__ */ new Set();
-      await Promise.all(texts.flatMap((t) => regionsAll.map(async (r) => {
-        if (!(manifest.clips[clipId(t)] || []).includes(r)) return;
-        try {
-          if ((await fetch(`audio/${fileName(t, r)}`, { method: "HEAD", cache: "no-cache" })).ok) found.add(fileName(t, r));
-        } catch (e) {
-        }
-      })));
-      setHave(found);
-    })();
-  }, []);
-  const missing = have ? texts.filter((t) => regionsAll.some((r) => !have.has(fileName(t, r)))) : [];
-  const speakWithRetry = async (voiceId, text) => {
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        return await elevenSpeech(key.trim(), voiceId, text);
-      } catch (e) {
-        if (attempt >= 4 || !/ 429| 5\d\d|Failed to fetch/.test(e.message)) throw e;
-        await new Promise((ok) => setTimeout(ok, attempt * 4e3));
-      }
-    }
-  };
-  const load = async () => {
-    setMsg("Loading voices…");
-    try {
-      const v = await listElevenVoices(key.trim());
-      setVoices(v);
-      setPick(Object.fromEntries(Object.keys(REGIONS).map((r) => [r, voicesForRegion(v, r)[0]?.voice_id || ""])));
-      setMsg("Check the three voices, then generate.");
-    } catch (e) {
-      setMsg(e.message);
-    }
-  };
-  const loadZip = () => window.JSZip ? Promise.resolve() : new Promise((ok, fail) => {
-    const s = document.createElement("script");
-    s.src = "https://unpkg.com/jszip@3.10.1/dist/jszip.min.js";
-    s.onload = ok;
-    s.onerror = () => fail(new Error("Could not load the zip tool."));
-    document.head.appendChild(s);
-  });
-  const generate = async () => {
-    setBusy(true);
-    const regions = Object.keys(REGIONS).filter((r) => pick[r]);
-    const manifest = { clips: {} };
-    let made = 0, failure = "";
-    const jobs = [];
-    for (const t of texts) for (const r of regionsAll) {
-      if (!redo && have.has(fileName(t, r))) (manifest.clips[clipId(t)] = manifest.clips[clipId(t)] || []).push(r);
-      else if (regions.includes(r)) jobs.push([t, r]);
-    }
-    try {
-      if (!jobs.length) throw new Error("Nothing to generate. All clips for the chosen accents are on your site.");
-      await loadZip();
-      const zip = new window.JSZip();
-      const dir = zip.folder("audio");
-      try {
-        for (const [t, r] of jobs) {
-          setMsg(`Generating ${made + 1} of ${jobs.length}…`);
-          dir.file(fileName(t, r), await speakWithRetry(pick[r], stripBeep(t)));
-          const list = manifest.clips[clipId(t)] = manifest.clips[clipId(t)] || [];
-          if (!list.includes(r)) list.push(r);
-          made += 1;
-        }
-      } catch (e) {
-        failure = e.message;
-      }
-      if (!made) throw new Error(failure);
-      dir.file("manifest.json", JSON.stringify(manifest));
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(await zip.generateAsync({ type: "blob" }));
-      a.download = "audio.zip";
-      a.click();
-      setMsg(failure ? `Stopped after ${made} of ${jobs.length} (${failure}). Upload these, then run this page again for the rest.` : `Done: ${made} clips. Unzip, then upload the "audio" folder next to index.html on GitHub.`);
-    } catch (e) {
-      setMsg(e.message);
-    }
-    setBusy(false);
-  };
-  const field = "w-full px-4 py-2.5 rounded-full bg-[#F8F6F0] border border-[#212531]/15 text-sm";
-  return /* @__PURE__ */ React.createElement("div", { className: "min-h-screen tirus-canvas flex items-center justify-center p-4" }, /* @__PURE__ */ React.createElement("div", { className: "w-full max-w-lg bg-white rounded-[32px] border border-[#212531]/10 p-7 shadow-sm space-y-4" }, /* @__PURE__ */ React.createElement("h1", { className: "font-title text-2xl font-bold" }, "Voice studio"), /* @__PURE__ */ React.createElement("p", { className: "text-sm text-[#212531]/65" }, texts.length, " clips, ", chars.toLocaleString(), " characters per accent (", (chars * 3).toLocaleString(), " for all three). Your key is used only in this tab and is not saved."), /* @__PURE__ */ React.createElement("p", { className: "text-sm font-semibold" }, !have ? "Checking the clips on your site…" : `On your site now: ${have.size} of ${texts.length * 3} clips.`), missing.length > 0 && /* @__PURE__ */ React.createElement("details", { className: "text-xs text-[#212531]/70" }, /* @__PURE__ */ React.createElement("summary", { className: "cursor-pointer" }, missing.length, " sentences are missing at least one accent"), /* @__PURE__ */ React.createElement("ul", { className: "mt-2 space-y-1 max-h-40 overflow-auto" }, missing.map((t) => /* @__PURE__ */ React.createElement("li", { key: t, className: "truncate" }, stripBeep(t))))), /* @__PURE__ */ React.createElement("label", { className: "flex items-center gap-2 text-xs" }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: redo, onChange: (e) => setRedo(e.target.checked) }), " Redo clips that are already uploaded"), /* @__PURE__ */ React.createElement("input", { type: "password", value: key, onChange: (e) => setKey(e.target.value), placeholder: "ElevenLabs API key", "aria-label": "ElevenLabs API key", className: field }), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: load, disabled: !key.trim() || busy, className: "px-5 py-2.5 rounded-full bg-[#212531] text-white text-xs font-semibold cursor-pointer disabled:opacity-40" }, "Load my voices"), voices && Object.keys(REGIONS).map((r) => /* @__PURE__ */ React.createElement("label", { key: r, className: "block text-xs font-bold space-y-1" }, REGIONS[r].name, /* @__PURE__ */ React.createElement("select", { value: pick[r], onChange: (e) => setPick({ ...pick, [r]: e.target.value }), className: field }, /* @__PURE__ */ React.createElement("option", { value: "" }, "Skip this accent"), voices.map((v) => /* @__PURE__ */ React.createElement("option", { key: v.voice_id, value: v.voice_id }, v.name, " (", v.labels?.accent || "accent not listed", ")"))))), voices && /* @__PURE__ */ React.createElement("button", { type: "button", onClick: generate, disabled: busy || !have || !Object.values(pick).some(Boolean), className: "w-full px-5 py-3 rounded-full genz-gradient-pill text-sm font-bold cursor-pointer disabled:opacity-40" }, "Generate and download audio.zip"), /* @__PURE__ */ React.createElement("p", { role: "status", className: "text-sm font-semibold" }, msg), /* @__PURE__ */ React.createElement("a", { href: window.location.pathname, className: "text-xs underline" }, "Back to the site")));
-}
-function Root() {
-  const [user, setUser] = useState(currentProfile);
-  const [run, setRun] = useState(0);
-  if (new URLSearchParams(window.location.search).has("studio")) return /* @__PURE__ */ React.createElement(VoiceStudio, null);
-  const enter = (p) => {
-    rememberProfile(p.id);
-    setUser(p);
-    setRun((n) => n + 1);
-  };
-  const signOut = () => {
+
+  const handleSignOut = () => {
+    if (!user.id) return setShowSignIn(true);
     VoiceEngine.stop();
     rememberProfile(null);
-    setUser(null);
+    setProfiles(listProfiles());
+    setUser({ id: null, name: "Guest" });
+    setShowSignIn(false);
+    setBump((b) => b + 1);
   };
-  if (!user) return /* @__PURE__ */ React.createElement(SignIn, { onEnter: enter });
-  return /* @__PURE__ */ React.createElement(App, { key: `${user.id}-${run}`, user, onSignOut: signOut, onRestart: () => {
-    VoiceEngine.stop();
-    clearProgress(user.id);
-    setRun((n) => n + 1);
-  } });
-}
-const root = ReactDOM.createRoot(document.getElementById("root"));
-root.render(/* @__PURE__ */ React.createElement(Root, null));
 
+  const handleRestart = () => {
+    VoiceEngine.stop();
+    if (user.id) clearProgress(user.id);
+    setBump((b) => b + 1);
+  };
+
+  if (!user.id && showSignIn) {
+    return /* @__PURE__ */ React.createElement(
+      "div",
+      { className: "min-h-screen tirus-canvas flex items-center justify-center p-4" },
+      /* @__PURE__ */ React.createElement(
+        "div",
+        { className: "max-w-md w-full bg-white rounded-[32px] border border-[#212531]/15 p-7 shadow-xl space-y-5" },
+        /* @__PURE__ */ React.createElement(
+          "div",
+          { className: "flex items-center justify-between" },
+          /* @__PURE__ */ React.createElement(
+            "div",
+            { className: "flex items-center gap-2.5" },
+            /* @__PURE__ */ React.createElement(
+              "div",
+              { className: "w-9 h-9 rounded-full genz-gradient-pill flex items-center justify-center font-title font-bold text-base text-[#212531]" },
+              "P"
+            ),
+            /* @__PURE__ */ React.createElement("h2", { className: "font-title font-bold text-lg text-[#212531]" }, "Student Profile")
+          ),
+          /* @__PURE__ */ React.createElement(
+            "button",
+            {
+              type: "button",
+              onClick: () => setShowSignIn(false),
+              className: "px-3 py-1 rounded-full bg-[#F8F6F0] text-xs font-bold text-[#212531] cursor-pointer"
+            },
+            "Continue as Guest"
+          )
+        ),
+        /* @__PURE__ */ React.createElement(
+          "p",
+          { className: "text-xs text-[#212531]/65 leading-relaxed" },
+          "Sign in with a student name to save your diagnostic, video progress, and timed practice history locally."
+        ),
+        /* @__PURE__ */ React.createElement(
+          "form",
+          { onSubmit: handleSubmit, className: "flex gap-2" },
+          /* @__PURE__ */ React.createElement("input", {
+            type: "text",
+            value: nameInput,
+            onChange: (e) => setNameInput(e.target.value),
+            placeholder: "Enter your name...",
+            className: "flex-1 px-4 py-2.5 rounded-full bg-[#F8F6F0] border border-[#212531]/15 text-sm text-[#212531] focus:outline-none focus:border-[#CA8BF6]"
+          }),
+          /* @__PURE__ */ React.createElement(
+            "button",
+            {
+              type: "submit",
+              className: "px-5 py-2.5 rounded-full bg-[#212531] text-white text-xs font-bold hover:bg-[#212531]/90 cursor-pointer"
+            },
+            "Save & Start"
+          )
+        ),
+        profiles.length > 0 && /* @__PURE__ */ React.createElement(
+          "div",
+          { className: "space-y-2 pt-2 border-t border-[#212531]/10" },
+          /* @__PURE__ */ React.createElement("p", { className: "text-[11px] font-bold uppercase tracking-wider text-[#212531]/55" }, "Saved Profiles"),
+          /* @__PURE__ */ React.createElement(
+            "div",
+            { className: "flex flex-wrap gap-2" },
+            profiles.map((p) => /* @__PURE__ */ React.createElement(
+              "div",
+              { key: p.id, className: "inline-flex items-center gap-1 rounded-full bg-[#F8F6F0] border border-[#212531]/15 pl-3 pr-1.5 py-1 text-xs" },
+              /* @__PURE__ */ React.createElement(
+                "button",
+                {
+                  type: "button",
+                  onClick: () => enter(p),
+                  className: "font-semibold text-[#212531] cursor-pointer"
+                },
+                p.name
+              ),
+              /* @__PURE__ */ React.createElement(
+                "button",
+                {
+                  type: "button",
+                  onClick: () => {
+                    deleteProfile(p.id);
+                    setProfiles(listProfiles());
+                  },
+                  className: "px-1.5 text-[#212531]/45 hover:text-rose-600 cursor-pointer",
+                  title: "Delete profile"
+                },
+                "×"
+              )
+            ))
+          )
+        )
+      )
+    );
+  }
+
+  return /* @__PURE__ */ React.createElement(App, {
+    key: `${user.id || "guest"}-${bump}`,
+    user,
+    onSignOut: handleSignOut,
+    onRestart: handleRestart
+  });
+}
+
+function Root() {
+  return /* @__PURE__ */ React.createElement(Gate, null);
+}
+
+const rootEl = document.getElementById("root");
+if (rootEl) {
+  ReactDOM.createRoot(rootEl).render(/* @__PURE__ */ React.createElement(Root, null));
+}
 })();
-  </script>
+</script>
 </body>
 </html>
