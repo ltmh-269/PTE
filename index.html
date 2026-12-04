@@ -1287,16 +1287,21 @@ function App({ user, onSignOut, onRestart }) {
     activePractice, practiceHistory
   ]);
 
-  // Always jump smoothly to the latest section
+  // Chat: the new question sits at the bottom; after the answer the current task is shown again underneath
   useEffect(() => {
-    if (activePractice && activePracticeScrollRef.current) {
-      activePracticeScrollRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+    const last = messages[messages.length - 1];
+    if (!isChatLoading && last?.id?.startsWith("a-")) {
+      const question = messages[messages.length - 2];
+      document.getElementById(`msg-${question?.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
-    if (chatEndRef.current) {
-      chatEndRef.current.scrollIntoView({ behavior: "smooth", block: "end" });
-    }
-  }, [messages.length, isChatLoading, practiceLaunchTick]);
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages.length, isChatLoading]);
+
+  // A newly opened task scrolls into view
+  useEffect(() => {
+    activePracticeScrollRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [practiceLaunchTick]);
 
   const stopAllAudio = () => VoiceEngine.stop();
 
@@ -2571,7 +2576,7 @@ How to answer:
               activePractice &&
                 React.createElement(
                   "div",
-                  { ref: activePracticeScrollRef, onPointerDownCapture: resumeTimer, onKeyDownCapture: resumeTimer, className: "rounded-[30px] overflow-hidden border-2 border-[#212531] bg-white shadow-lg" },
+                  { ref: activePracticeScrollRef, onPointerDownCapture: resumeTimer, onKeyDownCapture: resumeTimer, className: `rounded-[30px] overflow-hidden border-2 border-[#212531] bg-white shadow-lg${isChatLoading ? " hidden" : ""}` },
                   React.createElement(
                     "div",
                     { className: "bg-[#212531] text-white px-6 py-4 flex flex-wrap items-center justify-between gap-3" },
