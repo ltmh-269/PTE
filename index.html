@@ -1227,6 +1227,8 @@ function App({ user, onSignOut, onRestart }) {
   const [practiceLaunchTick, setPracticeLaunchTick] = useState(0);
   const [prepCountdown, setPrepCountdown] = useState(5);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [chatPaused, setChatPaused] = useState(false); // timers stop while the student is using the chat
+  const resumeTimer = () => setChatPaused(false);
   const [practiceHistory, setPracticeHistory] = useState(saved?.practiceHistory ?? []);
   const [selectedChoice, setSelectedChoice] = useState(null);
   const [selectedChoicesMulti, setSelectedChoicesMulti] = useState([]);
@@ -1299,20 +1301,20 @@ function App({ user, onSignOut, onRestart }) {
   const stopAllAudio = () => VoiceEngine.stop();
 
   useEffect(() => {
-    if (!activePractice || activePractice.submitted) return;
+    if (!activePractice || activePractice.submitted || chatPaused) return;
     if (prepCountdown > 0) {
       const timer = setTimeout(() => setPrepCountdown((c) => c - 1), 1e3);
       return () => clearTimeout(timer);
     } else if (!activePractice.isCounting) {
       setActivePractice((prev) => (prev ? { ...prev, isCounting: true } : prev));
     }
-  }, [activePractice, prepCountdown]);
+  }, [activePractice, prepCountdown, chatPaused]);
 
   useEffect(() => {
-    if (!activePractice || !activePractice.isCounting || activePractice.submitted) return;
+    if (!activePractice || !activePractice.isCounting || activePractice.submitted || chatPaused) return;
     const interval = setInterval(() => setElapsedSeconds((s) => s + 1), 1e3);
     return () => clearInterval(interval);
-  }, [activePractice]);
+  }, [activePractice, chatPaused]);
 
   useEffect(() => {
     if (recordingStatus !== "recording") return;
@@ -1327,6 +1329,7 @@ function App({ user, onSignOut, onRestart }) {
     e.preventDefault();
     const trimmed = chatInput.trim();
     if (!trimmed || isChatLoading) return;
+    if (activePractice) setChatPaused(true);
     setChatInput("");
     const userMsg = { id: `u-${Date.now()}`, sender: "user", text: trimmed };
     const history = [
@@ -1576,6 +1579,7 @@ How to answer:
     setPracticeLaunchTick((t) => t + 1);
     setPrepCountdown(5);
     setElapsedSeconds(0);
+    setChatPaused(false);
     setSelectedChoice(null);
     setSelectedChoicesMulti([]);
     setTextAnswer("");
@@ -2529,7 +2533,7 @@ How to answer:
                               "button",
                               {
                                 type: "button",
-                                onClick: () => activePracticeScrollRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+                                onClick: () => { resumeTimer(); activePracticeScrollRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); },
                                 className: "px-5 py-2.5 rounded-full bg-[#CA8BF6] text-[#212531] text-xs font-bold cursor-pointer"
                               },
                               "Back to your question ↓"
@@ -2567,7 +2571,7 @@ How to answer:
               activePractice &&
                 React.createElement(
                   "div",
-                  { ref: activePracticeScrollRef, className: "rounded-[30px] overflow-hidden border-2 border-[#212531] bg-white shadow-lg" },
+                  { ref: activePracticeScrollRef, onPointerDownCapture: resumeTimer, onKeyDownCapture: resumeTimer, className: "rounded-[30px] overflow-hidden border-2 border-[#212531] bg-white shadow-lg" },
                   React.createElement(
                     "div",
                     { className: "bg-[#212531] text-white px-6 py-4 flex flex-wrap items-center justify-between gap-3" },
@@ -2585,7 +2589,9 @@ How to answer:
                     React.createElement(
                       "div",
                       { className: "flex items-center gap-3 text-xs font-semibold" },
-                      prepCountdown > 0 && !activePractice.submitted
+                      chatPaused && !activePractice.submitted
+                        ? React.createElement("button", { type: "button", onClick: resumeTimer, className: "px-4 py-1.5 rounded-full bg-[#CA8BF6] text-[#212531] font-bold cursor-pointer" }, prepCountdown > 0 ? `Paused · starts in ${prepCountdown}s · Resume` : `Paused at ${String(Math.floor(elapsedSeconds / 60)).padStart(2, "0")}:${String(elapsedSeconds % 60).padStart(2, "0")} · Resume`)
+                        : prepCountdown > 0 && !activePractice.submitted
                         ? React.createElement("span", { className: "px-4 py-1.5 rounded-full bg-[#CA8BF6] text-[#212531] font-bold animate-pulse" }, "Starts in ", prepCountdown, "s...")
                         : React.createElement(
                             "span",
@@ -3029,7 +3035,7 @@ How to answer:
                 React.createElement("input", {
                   type: "text",
                   value: chatInput,
-                  onChange: (e) => setChatInput(e.target.value),
+                  onChange: (e) => { setChatInput(e.target.value); if (e.target.value && activePractice) setChatPaused(true); },
                   placeholder: "Ask your AI Coach anything about PTE rules, scoring, or your study plan...",
                   className: "flex-1 bg-transparent text-sm text-[#212531] placeholder-[#212531]/45 focus:outline-none"
                 }),
