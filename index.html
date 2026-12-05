@@ -55,24 +55,49 @@ const { useState, useEffect, useRef } = React;
 // Paste your Google Apps Script web app address between the quotes (see ai-backend.gs). Never paste an API key here.
 const AI_BACKEND_URL = "https://script.google.com/macros/s/AKfycbzcQ8r76Yfa_qYGG6NAX5JsC1-C59CI-o_whAoK_Crxvf3W4j34w2O_aWIlhpl2MCIMjw/exec";
 
+// If a reply is slow, send a backup request and use whichever answers first.
+function requestCoach(payload) {
+  return new Promise((resolve, reject) => {
+    const controllers = [], timers = [];
+    let sent = 0, failed = 0, done = false;
+    const finish = (fn, value) => {
+      if (done) return;
+      done = true;
+      timers.forEach(clearTimeout);
+      controllers.forEach((c) => c.abort());
+      fn(value);
+    };
+    const send = () => {
+      if (done || sent >= 3) return;
+      sent += 1;
+      const controller = new AbortController();
+      controllers.push(controller);
+      // text/plain keeps this a "simple" request, which Apps Script can accept from another site
+      fetch(AI_BACKEND_URL, { method: "POST", signal: controller.signal, headers: { "Content-Type": "text/plain;charset=utf-8" }, body: payload })
+        .then(async (res) => {
+          const data = await res.json().catch(() => ({ error: `the script returned an error page (${res.status}); redeploy it as a new version` }));
+          if (!data.text) throw new Error(data.error || "empty answer");
+          finish(resolve, data.text);
+        })
+        .catch((e) => {
+          failed += 1;
+          // A real error ends the wait once nothing else is pending; backups are only for slow replies
+          if (failed === sent) finish(reject, e.name === "TypeError" ? new Error("could not reach the AI service") : e);
+        });
+    };
+    send();
+    timers.push(setTimeout(send, 15000), setTimeout(send, 35000));
+    timers.push(setTimeout(() => finish(reject, new Error("no reply within 90 seconds")), 90000));
+  });
+}
+
 async function askCoach({ systemPrompt, contents, fallbackContext }) {
   let reason = "not set up yet";
   if (AI_BACKEND_URL) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 45000);
     try {
-      // text/plain keeps this a "simple" request, which Apps Script can accept from another site
-      const res = await fetch(AI_BACKEND_URL, {
-        method: "POST", signal: controller.signal, headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ systemPrompt, contents })
-      });
-      const data = await res.json().catch(() => ({ error: `the script returned an error page (${res.status}); redeploy it as a new version` }));
-      if (data.text) return data.text;
-      reason = data.error || "empty answer";
+      return await requestCoach(JSON.stringify({ systemPrompt, contents }));
     } catch (e) {
-      reason = e.name === "AbortError" ? "no reply within 45 seconds" : "could not reach the AI service";
-    } finally {
-      clearTimeout(timer);
+      reason = e.message;
     }
   }
   console.warn("AI Coach:", reason);
