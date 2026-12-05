@@ -1653,7 +1653,8 @@ When the student asks for a video or lesson, work out which one from their words
     // Only easy questions until every Stage 1 overview video is watched, even if Stage 2 was unlocked early
     const easyOnly = forceStage === 1 || (stage2UnlockedManual && completedOverviewIds.length < STAGE_1_OVERVIEW_VIDEOS.length);
     const watched = new Set([...completedOverviewIds, ...completedStage2Videos]);
-    const level = QUESTION_BANK.filter((q) => !easyOnly || q.difficulty === "easy");
+    // Stage 1 also leaves out the long written answers (Summarize Written Text, Essay, Summarize Spoken Text)
+    const level = QUESTION_BANK.filter((q) => !easyOnly || (q.difficulty === "easy" && !["SWT", "WE", "SST"].includes(q.typeId)));
     let pool = level.filter((q) => {
       if (specificTypeId) return q.typeId === specificTypeId;
       if (easyOnly) return true;
