@@ -275,6 +275,50 @@ const STAGE_1_OVERVIEW_VIDEOS = [
   { id: "ov-5", title: "5. Master Time Management & Pacing Blueprint", duration: "06:50", category: "Overview", summary: "Exact second-by-second pacing rules across Reading and Listening to never run out of time on WFD." }
 ];
 
+// ---- Video lessons the AI Coach can hand out (same ids as the Video Lessons tab) ----
+const LESSON_KINDS = { int: ["Interface Introduction", "03:15"], req: ["Task Requirements", "04:40"], tips: ["Tips & Techniques", "06:10"] };
+function findLesson(id) {
+  const overview = STAGE_1_OVERVIEW_VIDEOS.find((v) => v.id === id);
+  if (overview) return { ...overview, stageLabel: "Stage 1 • Exam Overview" };
+  const match = /^(int|req|tips)-(\w+)$/.exec(id || "");
+  const t = match && PTE_QUESTION_TYPES.find((x) => x.id === match[2]);
+  if (!t || (match[1] === "req" && !t.hasTaskReq)) return null;
+  const [label, duration] = LESSON_KINDS[match[1]];
+  return { id, typeId: t.id, title: `${t.name} — ${label}`, duration, stageLabel: `Stage 2 • ${t.skill}`, summary: lessonSummary[match[1]](t) };
+}
+const plain = (x) => ` ${String(x).toLowerCase().replace(/re-tell/g, "retell").replace(/[^a-z0-9]+/g, " ").trim()} `;
+function typesIn(text) {
+  const q = plain(text);
+  const exact = PTE_QUESTION_TYPES.filter((t) =>
+    q.includes(plain(t.name)) || (t.id !== "WE" && q.includes(plain(t.id))) || (t.id === "WE" && q.includes(" essay ")) || (t.id === "WFD" && q.includes(" dictation ")));
+  if (exact.length) return exact;
+  // Family names such as "multiple choice" match several tasks, so the coach asks which one
+  return PTE_QUESTION_TYPES.filter((t) => { const family = plain(t.name.split(/[(,]/)[0]); return family.trim().includes(" ") && q.includes(family); });
+}
+const asksForVideo = (text) => /video|lesson|tutorial|watch|bài giảng/i.test(text) &&
+  (/\b(show|give|send|play|open|find|get|need|want|can|could|any|please|there|have)\b/i.test(text) || text.trim().split(/\s+/).length <= 5);
+// A short reply to "which task?", as opposed to a new question
+const namesTask = (text) => typesIn(text).length > 0 && text.trim().split(/\s+/).length <= 6 && !/[?]|^(what|how|why|when)\b/i.test(text.trim());
+// Used when the AI gives no lesson code or is unavailable
+function matchLesson(text, contextTexts) {
+  const q = plain(text);
+  let types = typesIn(text);
+  if (!types.length) {
+    const overview = [["ov-1", / book| regist/], ["ov-3", / scoring system| ai scor/], ["ov-4", / contribut| cross module/], ["ov-5", / time management| pacing/], ["ov-2", / format| overview| question types/]].find(([, re]) => re.test(q));
+    if (overview) return { lesson: findLesson(overview[0]) };
+    for (const previous of contextTexts) {
+      types = typesIn(previous || "");
+      if (types.length) break;
+    }
+  }
+  if (types.length !== 1) {
+    return { ask: types.length ? `Which one do you mean: ${types.map((t) => t.name).join(", ")}?` : "Which task would you like a video for? For example Describe Image, Write Essay or Write From Dictation." };
+  }
+  const t = types[0];
+  const kind = / interface| screen| intro/.test(q) ? "int" : / requirement| rule| criteria| scor/.test(q) && t.hasTaskReq ? "req" : "tips";
+  return { lesson: findLesson(`${kind}-${t.id}`) };
+}
+
 const GOAL_TIERS = [
   { id: "competent", label: "Competent", range: "54 – 75", min: 54, max: 75, badge: "Skilled Migration & Standard Entry" },
   { id: "proficient", label: "Proficient", range: "76 – 87", min: 76, max: 87, badge: "10 Points Migration / Top Universities" },
@@ -1367,7 +1411,7 @@ function App({ user, onSignOut, onRestart }) {
       userMsg
     ].map((m) => ({
       role: m.sender === "user" ? "user" : "model",
-      parts: [{ text: m.text }]
+      parts: [{ text: m.chatVideo ? `${m.text}\n(Lesson card shown: ${m.suggestedVideo?.title})` : m.text }]
     }));
     while (history[0]?.role !== "user") history.shift();
 
@@ -1389,9 +1433,16 @@ How to answer:
 - Answer the student's actual question first, in 2 to 6 short sentences or a short list.
 - Plain text only. No Markdown symbols such as ** or #.
 - If you are not sure of a PTE rule or score, say so and suggest checking the official Pearson PTE website. Never guess figures.
-- Stay on PTE Academic preparation.`;
+- Stay on PTE Academic preparation.
 
-    const pending = [...messages].reverse().find((m) => m.suggestedVideo || m.offerPracticeAfter);
+Video lessons on this site:
+${STAGE_1_OVERVIEW_VIDEOS.map((v) => `- ${v.id}: ${v.title}`).join("\n")}
+- int-TASKID (screen and controls), req-TASKID (scoring requirements), tips-TASKID (techniques), where TASKID is a task code above. req- exists only for: ${PTE_QUESTION_TYPES.filter((t) => t.hasTaskReq).map((t) => t.id).join(", ")}.
+- Task lessons are ${isStage2Unlocked ? "unlocked" : "locked until the student finishes the five overview videos"}.
+Current task on screen: ${activePractice ? activePractice.typeMeta.name : "none"}.
+When the student asks for a video or lesson, work out which one from their words, the conversation and the current task. Then write one short sentence and end with exactly one code such as [[VIDEO:tips-DI]]. If you cannot tell which task they mean, ask one short question and give no code. Never give web links, and use a code only when they want a video.`;
+
+    const pending = [...messages].reverse().find((m) => (m.suggestedVideo && !m.chatVideo) || m.offerPracticeAfter);
     const nextStep = activePractice
       ? { resumePractice: true }
       : {
@@ -1414,9 +1465,34 @@ How to answer:
       }
     });
 
+    const aiAnswered = !replyText.startsWith("Built-in guide");
+    const code = /\[\[VIDEO:\s*([\w-]+)\s*\]\]/.exec(replyText);
+    let text = replyText.replace(/\s*\[\[VIDEO:[^\]]*\]\]/g, "").trim();
+    let lesson = aiAnswered && code ? findLesson(code[1]) : null;
+    const wasAsked = messages[messages.length - 1]?.askedVideo;
+    let askedVideo = asksForVideo(trimmed) && !lesson && /[?？]\s*$/.test(text);
+    if (!lesson && !askedVideo && (asksForVideo(trimmed) || (wasAsked && namesTask(trimmed)))) {
+      const context = [activePractice?.typeMeta?.name, ...[...messages].reverse().slice(0, 8).map((m) => m.suggestedVideo?.title || m.text)];
+      const found = matchLesson(wasAsked ? `${messages[messages.length - 2]?.text || ""} ${trimmed}` : trimmed, context);
+      lesson = found.lesson || null;
+      askedVideo = !lesson;
+      if (lesson) text = `Here is the lesson: ${lesson.title}.`;
+      else text = found.ask;
+    }
+    if (lesson && !lesson.id.startsWith("ov-") && !isStage2Unlocked) {
+      const next = STAGE_1_OVERVIEW_VIDEOS.find((v) => !completedOverviewIds.includes(v.id)) || STAGE_1_OVERVIEW_VIDEOS[0];
+      text = `"${lesson.title}" unlocks after the five Stage 1 overview videos. Here is your next one.`;
+      lesson = findLesson(next.id);
+    }
+    if (!text) text = lesson ? `Here is the lesson: ${lesson.title}.` : replyText;
+
     setMessages((prev) => [
       ...prev,
-      { id: `a-${Date.now()}`, sender: "ai", isChat: !replyText.startsWith("Built-in guide"), text: replyText, ...nextStep }
+      {
+        id: `a-${Date.now()}`, sender: "ai", isChat: aiAnswered || !!lesson || askedVideo, text, askedVideo,
+        ...nextStep,
+        ...(lesson ? { suggestedVideo: lesson, chatVideo: true } : {})
+      }
     ]);
     setIsChatLoading(false);
   };
@@ -2554,7 +2630,16 @@ How to answer:
                                   },
                                   React.createElement(Icon, { name: "play", className: "w-3.5 h-3.5 text-[#CA8BF6]" }),
                                   "Watch Lesson"
-                                )
+                                ),
+                                msg.chatVideo && React.createElement("button", {
+                                  type: "button",
+                                  onClick: () => {
+                                    setRoadmapSkillFilter("All");
+                                    setActiveTab("roadmap");
+                                    setTimeout(() => document.getElementById(`lesson-card-${msg.suggestedVideo.typeId || msg.suggestedVideo.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 150);
+                                  },
+                                  className: "px-4 py-2.5 rounded-full border border-[#212531]/15 bg-white text-[#212531] text-xs font-semibold cursor-pointer"
+                                }, "Show in Video Lessons")
                               )
                             ),
                           msg.resumePractice &&
@@ -3119,7 +3204,7 @@ How to answer:
                   const done = completedOverviewIds.includes(vid.id);
                   return React.createElement(
                     "div",
-                    { key: vid.id, className: "p-5 rounded-[28px] bg-white border border-[#212531]/10 flex flex-col justify-between gap-4" },
+                    { key: vid.id, id: `lesson-card-${vid.id}`, className: "p-5 rounded-[28px] bg-white border border-[#212531]/10 flex flex-col justify-between gap-4" },
                     React.createElement(
                       "div",
                       { className: "space-y-2" },
@@ -3189,7 +3274,7 @@ How to answer:
                 PTE_QUESTION_TYPES.filter((t) => roadmapSkillFilter === "All" || t.skill === roadmapSkillFilter).map((t) =>
                   React.createElement(
                     "div",
-                    { key: t.id, className: `p-5 rounded-[28px] bg-white border border-[#212531]/10 space-y-3.5 transition-all ${!isStage2Unlocked ? "opacity-65" : ""}` },
+                    { key: t.id, id: `lesson-card-${t.id}`, className: `p-5 rounded-[28px] bg-white border border-[#212531]/10 space-y-3.5 transition-all ${!isStage2Unlocked ? "opacity-65" : ""}` },
                     React.createElement("div", { className: "flex items-center justify-between" }, React.createElement("span", { className: "px-3 py-0.5 rounded-full bg-[#CA8BF6]/20 text-[#212531] text-xs font-bold" }, t.skill), React.createElement("span", { className: "text-xs font-semibold text-[#212531]/55" }, "Time Limit: ", t.answerTime, "s")),
                     React.createElement("div", null, React.createElement("h4", { className: "font-title font-bold text-base text-[#212531]" }, t.name), React.createElement("p", { className: "text-xs text-[#212531]/65 mt-1" }, t.timeRule)),
                     React.createElement("input", {
@@ -3479,7 +3564,7 @@ function VoiceStudio() {
       setHave(found);
     })();
   }, []);
-  const missing = have ? texts.filter((t) => regionsAll.some((r) => !have.has(fileName(t, r)))) : [];
+  const missing = have ? texts.filter((t) => regionsAll.every((r) => !have.has(fileName(t, r)))) : [];
   const speakWithRetry = async (voiceId, text) => {
     for (let attempt = 1; ; attempt += 1) {
       try {
@@ -3513,11 +3598,20 @@ function VoiceStudio() {
     const regions = Object.keys(REGIONS).filter((r) => pick[r]);
     const manifest = { clips: {} };
     let made = 0, failure = "";
-    const jobs = [];
-    for (const t of texts) for (const r of regionsAll) {
-      if (!redo && have.has(fileName(t, r))) (manifest.clips[clipId(t)] = manifest.clips[clipId(t)] || []).push(r);
-      else if (regions.includes(r)) jobs.push([t, r]);
-    }
+    const queued = [];
+    texts.forEach((t, i) => {
+      let count = 0;
+      for (const r of regionsAll) {
+        if (!redo && have.has(fileName(t, r))) {
+          (manifest.clips[clipId(t)] = manifest.clips[clipId(t)] || []).push(r);
+          count += 1;
+        }
+      }
+      regions.map((_, k) => regions[(i + k) % regions.length])
+        .filter((r) => redo || !have.has(fileName(t, r)))
+        .forEach((r) => queued.push({ job: [t, r], round: count++ }));
+    });
+    const jobs = queued.sort((a, b) => a.round - b.round).map((q) => q.job);
     try {
       if (!jobs.length) throw new Error("Nothing to generate. All clips for the chosen accents are on your site.");
       await loadZip();
@@ -3547,7 +3641,7 @@ function VoiceStudio() {
     setBusy(false);
   };
   const field = "w-full px-4 py-2.5 rounded-full bg-[#F8F6F0] border border-[#212531]/15 text-sm";
-  return /* @__PURE__ */ React.createElement("div", { className: "min-h-screen tirus-canvas flex items-center justify-center p-4" }, /* @__PURE__ */ React.createElement("div", { className: "w-full max-w-lg bg-white rounded-[32px] border border-[#212531]/10 p-7 shadow-sm space-y-4" }, /* @__PURE__ */ React.createElement("h1", { className: "font-title text-2xl font-bold" }, "Voice studio"), /* @__PURE__ */ React.createElement("p", { className: "text-sm text-[#212531]/65" }, texts.length, " clips (", QUESTION_BANK.length, " practice questions loaded), ", chars.toLocaleString(), " characters per accent (", (chars * 3).toLocaleString(), " for all three). Your key is used only in this tab and is not saved."), /* @__PURE__ */ React.createElement("p", { className: "text-sm font-semibold" }, !have ? "Checking the clips on your site…" : `On your site now: ${have.size} of ${texts.length * 3} clips.`), missing.length > 0 && /* @__PURE__ */ React.createElement("details", { className: "text-xs text-[#212531]/70" }, /* @__PURE__ */ React.createElement("summary", { className: "cursor-pointer" }, missing.length, " sentences are missing at least one accent"), /* @__PURE__ */ React.createElement("ul", { className: "mt-2 space-y-1 max-h-40 overflow-auto" }, missing.map((t) => /* @__PURE__ */ React.createElement("li", { key: t, className: "truncate" }, stripBeep(t))))), /* @__PURE__ */ React.createElement("label", { className: "flex items-center gap-2 text-xs" }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: redo, onChange: (e) => setRedo(e.target.checked) }), " Redo clips that are already uploaded"), /* @__PURE__ */ React.createElement("input", { type: "password", value: key, onChange: (e) => setKey(e.target.value), placeholder: "ElevenLabs API key", "aria-label": "ElevenLabs API key", className: field }), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: load, disabled: !key.trim() || busy, className: "px-5 py-2.5 rounded-full bg-[#212531] text-white text-xs font-semibold cursor-pointer disabled:opacity-40" }, "Load my voices"), voices && Object.keys(REGIONS).map((r) => /* @__PURE__ */ React.createElement("label", { key: r, className: "block text-xs font-bold space-y-1" }, REGIONS[r].name, /* @__PURE__ */ React.createElement("select", { value: pick[r], onChange: (e) => setPick({ ...pick, [r]: e.target.value }), className: field }, /* @__PURE__ */ React.createElement("option", { value: "" }, "Skip this accent"), voices.map((v) => /* @__PURE__ */ React.createElement("option", { key: v.voice_id, value: v.voice_id }, v.name, " (", v.labels?.accent || "accent not listed", ")"))))), voices && /* @__PURE__ */ React.createElement("button", { type: "button", onClick: generate, disabled: busy || !have || !Object.values(pick).some(Boolean), className: "w-full px-5 py-3 rounded-full genz-gradient-pill text-sm font-bold cursor-pointer disabled:opacity-40" }, "Generate and download audio.zip"), /* @__PURE__ */ React.createElement("p", { role: "status", className: "text-sm font-semibold" }, msg), /* @__PURE__ */ React.createElement("a", { href: window.location.pathname, className: "text-xs underline" }, "Back to the site")));
+  return /* @__PURE__ */ React.createElement("div", { className: "min-h-screen tirus-canvas flex items-center justify-center p-4" }, /* @__PURE__ */ React.createElement("div", { className: "w-full max-w-lg bg-white rounded-[32px] border border-[#212531]/10 p-7 shadow-sm space-y-4" }, /* @__PURE__ */ React.createElement("h1", { className: "font-title text-2xl font-bold" }, "Voice studio"), /* @__PURE__ */ React.createElement("p", { className: "text-sm text-[#212531]/65" }, texts.length, " clips (", QUESTION_BANK.length, " practice questions loaded), ", chars.toLocaleString(), " characters per accent (", (chars * 3).toLocaleString(), " for all three). Your key is used only in this tab and is not saved."), /* @__PURE__ */ React.createElement("p", { className: "text-sm font-semibold" }, !have ? "Checking the clips on your site…" : `${texts.length - missing.length} of ${texts.length} sentences have a studio voice (${have.size} of ${texts.length * 3} clips on your site).`), missing.length > 0 && /* @__PURE__ */ React.createElement("details", { className: "text-xs text-[#212531]/70" }, /* @__PURE__ */ React.createElement("summary", { className: "cursor-pointer" }, missing.length, " sentences still play in the device voice"), /* @__PURE__ */ React.createElement("ul", { className: "mt-2 space-y-1 max-h-40 overflow-auto" }, missing.map((t) => /* @__PURE__ */ React.createElement("li", { key: t, className: "truncate" }, stripBeep(t))))), /* @__PURE__ */ React.createElement("label", { className: "flex items-center gap-2 text-xs" }, /* @__PURE__ */ React.createElement("input", { type: "checkbox", checked: redo, onChange: (e) => setRedo(e.target.checked) }), " Redo clips that are already uploaded"), /* @__PURE__ */ React.createElement("p", { className: "text-xs text-[#212531]/65" }, "Every sentence gets one voice first, then extra accents. If your credits run out part way, upload what you have. GitHub accepts up to 100 files per upload, so add larger sets in batches."), /* @__PURE__ */ React.createElement("input", { type: "password", value: key, onChange: (e) => setKey(e.target.value), placeholder: "ElevenLabs API key", "aria-label": "ElevenLabs API key", className: field }), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: load, disabled: !key.trim() || busy, className: "px-5 py-2.5 rounded-full bg-[#212531] text-white text-xs font-semibold cursor-pointer disabled:opacity-40" }, "Load my voices"), voices && Object.keys(REGIONS).map((r) => /* @__PURE__ */ React.createElement("label", { key: r, className: "block text-xs font-bold space-y-1" }, REGIONS[r].name, /* @__PURE__ */ React.createElement("select", { value: pick[r], onChange: (e) => setPick({ ...pick, [r]: e.target.value }), className: field }, /* @__PURE__ */ React.createElement("option", { value: "" }, "Skip this accent"), voices.map((v) => /* @__PURE__ */ React.createElement("option", { key: v.voice_id, value: v.voice_id }, v.name, " (", v.labels?.accent || "accent not listed", ")"))))), voices && /* @__PURE__ */ React.createElement("button", { type: "button", onClick: generate, disabled: busy || !have || !Object.values(pick).some(Boolean), className: "w-full px-5 py-3 rounded-full genz-gradient-pill text-sm font-bold cursor-pointer disabled:opacity-40" }, "Generate and download audio.zip"), /* @__PURE__ */ React.createElement("p", { role: "status", className: "text-sm font-semibold" }, msg), /* @__PURE__ */ React.createElement("a", { href: window.location.pathname, className: "text-xs underline" }, "Back to the site")));
 }
 
 function makeZip(files) {
