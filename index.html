@@ -894,6 +894,44 @@ const QUESTION_BANK = [
   }
 ];
 
+// Easy questions for the task types that had none (used until all Stage 1 overview videos are watched)
+QUESTION_BANK.push(
+  {"id": "q-easy-ra-1", "typeId": "RA", "stage": 2, "difficulty": "easy", "mode": "speaking", "prompt": "Look at the text below. Read it aloud as naturally and clearly as possible.", "readingText": "Many students enjoy studying in the library because it is quiet and has plenty of books.", "modelAnswer": "Many students enjoy studying in the library because it is quiet and has plenty of books.", "stepByStep": ["Pause briefly at commas.", "Keep a steady pace and do not go back to correct yourself."]},
+  {"id": "q-easy-ra-2", "typeId": "RA", "stage": 2, "difficulty": "easy", "mode": "speaking", "prompt": "Look at the text below. Read it aloud as naturally and clearly as possible.", "readingText": "Drinking enough water every day helps your body and mind work well, especially in hot weather.", "modelAnswer": "Drinking enough water every day helps your body and mind work well, especially in hot weather.", "stepByStep": ["Pause briefly at commas.", "Keep a steady pace and do not go back to correct yourself."]},
+  {"id": "q-easy-rs-1", "typeId": "RS", "stage": 2, "difficulty": "easy", "mode": "speaking", "prompt": "You will hear a sentence. Repeat it exactly as you hear it.", "audioText": "Please hand in your essay by Monday morning.", "modelAnswer": "Please hand in your essay by Monday morning.", "stepByStep": ["Hold the sentence in meaning chunks.", "Start speaking as soon as it ends."]},
+  {"id": "q-easy-rs-2", "typeId": "RS", "stage": 2, "difficulty": "easy", "mode": "speaking", "prompt": "You will hear a sentence. Repeat it exactly as you hear it.", "audioText": "The science museum is closed on public holidays.", "modelAnswer": "The science museum is closed on public holidays.", "stepByStep": ["Hold the sentence in meaning chunks.", "Start speaking as soon as it ends."]},
+  {"id": "q-easy-di-1", "typeId": "DI", "stage": 2, "difficulty": "easy", "mode": "speaking", "prompt": "Look at the chart below. In 40 seconds, describe what it shows.", "image": "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%20480%20280%22%20font-family%3D%22sans-serif%22%20font-size%3D%2214%22%20fill%3D%22%23212531%22%3E%3Crect%20width%3D%22480%22%20height%3D%22280%22%20fill%3D%22%23fff%22/%3E%3Ctext%20x%3D%22240%22%20y%3D%2226%22%20text-anchor%3D%22middle%22%20font-weight%3D%22bold%22%20font-size%3D%2216%22%3EStudents%27%20favourite%20subjects%3C/text%3E%3Cpath%20d%3D%22M40%20240H460%22%20stroke%3D%22%23212531%22/%3E%3Crect%20x%3D%2270%22%20y%3D%2270%22%20width%3D%2256%22%20height%3D%22170%22%20fill%3D%22%23CA8BF6%22/%3E%3Ctext%20x%3D%2298%22%20y%3D%2262%22%20text-anchor%3D%22middle%22%3E40%3C/text%3E%3Ctext%20x%3D%2298%22%20y%3D%22260%22%20text-anchor%3D%22middle%22%3EScience%3C/text%3E%3Crect%20x%3D%22170%22%20y%3D%22134%22%20width%3D%2256%22%20height%3D%22106%22%20fill%3D%22%23CA8BF6%22/%3E%3Ctext%20x%3D%22198%22%20y%3D%22126%22%20text-anchor%3D%22middle%22%3E25%3C/text%3E%3Ctext%20x%3D%22198%22%20y%3D%22260%22%20text-anchor%3D%22middle%22%3EArt%3C/text%3E%3Crect%20x%3D%22270%22%20y%3D%22155%22%20width%3D%2256%22%20height%3D%2285%22%20fill%3D%22%23CA8BF6%22/%3E%3Ctext%20x%3D%22298%22%20y%3D%22147%22%20text-anchor%3D%22middle%22%3E20%3C/text%3E%3Ctext%20x%3D%22298%22%20y%3D%22260%22%20text-anchor%3D%22middle%22%3EHistory%3C/text%3E%3Crect%20x%3D%22370%22%20y%3D%22177%22%20width%3D%2256%22%20height%3D%2263%22%20fill%3D%22%23CA8BF6%22/%3E%3Ctext%20x%3D%22398%22%20y%3D%22169%22%20text-anchor%3D%22middle%22%3E15%3C/text%3E%3Ctext%20x%3D%22398%22%20y%3D%22260%22%20text-anchor%3D%22middle%22%3EMaths%3C/text%3E%3C/svg%3E", "imageAlt": "Bar chart of favourite subjects: Science 40, Art 25, History 20, Maths 15", "modelAnswer": "This bar chart shows students' favourite subjects. Science is the most popular with 40, while Maths is the least popular with 15. Art and History are in the middle with 25 and 20. Overall, science is clearly preferred.", "keywords": ["chart", "subject", "science", "math", "art", "history", "popular", "least"], "stepByStep": ["Say what the chart is about.", "Give the highest and lowest values.", "Finish with one short conclusion."]},
+  {"id": "q-easy-di-2", "typeId": "DI", "stage": 2, "difficulty": "easy", "mode": "speaking", "prompt": "Look at the chart below. In 40 seconds, describe what it shows.", "image": "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%20480%20280%22%20font-family%3D%22sans-serif%22%20font-size%3D%2214%22%20fill%3D%22%23212531%22%3E%3Crect%20width%3D%22480%22%20height%3D%22280%22%20fill%3D%22%23fff%22/%3E%3Ctext%20x%3D%22240%22%20y%3D%2226%22%20text-anchor%3D%22middle%22%20font-weight%3D%22bold%22%20font-size%3D%2216%22%3EVisitors%20to%20a%20park%20by%20season%3C/text%3E%3Cpath%20d%3D%22M40%20240H460%22%20stroke%3D%22%23212531%22/%3E%3Crect%20x%3D%2270%22%20y%3D%22138%22%20width%3D%2256%22%20height%3D%22102%22%20fill%3D%22%23CA8BF6%22/%3E%3Ctext%20x%3D%2298%22%20y%3D%22130%22%20text-anchor%3D%22middle%22%3E300%3C/text%3E%3Ctext%20x%3D%2298%22%20y%3D%22260%22%20text-anchor%3D%22middle%22%3ESpring%3C/text%3E%3Crect%20x%3D%22170%22%20y%3D%2270%22%20width%3D%2256%22%20height%3D%22170%22%20fill%3D%22%23CA8BF6%22/%3E%3Ctext%20x%3D%22198%22%20y%3D%2262%22%20text-anchor%3D%22middle%22%3E500%3C/text%3E%3Ctext%20x%3D%22198%22%20y%3D%22260%22%20text-anchor%3D%22middle%22%3ESummer%3C/text%3E%3Crect%20x%3D%22270%22%20y%3D%22155%22%20width%3D%2256%22%20height%3D%2285%22%20fill%3D%22%23CA8BF6%22/%3E%3Ctext%20x%3D%22298%22%20y%3D%22147%22%20text-anchor%3D%22middle%22%3E250%3C/text%3E%3Ctext%20x%3D%22298%22%20y%3D%22260%22%20text-anchor%3D%22middle%22%3EAutumn%3C/text%3E%3Crect%20x%3D%22370%22%20y%3D%22206%22%20width%3D%2256%22%20height%3D%2234%22%20fill%3D%22%23CA8BF6%22/%3E%3Ctext%20x%3D%22398%22%20y%3D%22198%22%20text-anchor%3D%22middle%22%3E100%3C/text%3E%3Ctext%20x%3D%22398%22%20y%3D%22260%22%20text-anchor%3D%22middle%22%3EWinter%3C/text%3E%3C/svg%3E", "imageAlt": "Bar chart of park visitors: Spring 300, Summer 500, Autumn 250, Winter 100", "modelAnswer": "This chart shows the number of park visitors in each season. Summer has the most visitors with 500, and winter has the fewest with 100. Spring and autumn are in between. Overall, people visit more in warm weather.", "keywords": ["visitor", "park", "season", "summer", "winter", "spring", "most", "fewest"], "stepByStep": ["Say what the chart is about.", "Give the highest and lowest values.", "Finish with one short conclusion."]},
+  {"id": "q-easy-rl-1", "typeId": "RL", "stage": 2, "difficulty": "easy", "mode": "speaking", "prompt": "Listen, then retell what you heard in your own words.", "audioText": "Bees are very important for farming. As they move from flower to flower, they carry pollen, which helps plants produce fruit and seeds. Without bees, many foods, such as apples and almonds, would be much harder to grow.", "modelAnswer": "The lecture is about bees. They carry pollen between flowers, which helps plants produce fruit. Without them, foods like apples would be harder to grow.", "keywords": ["bee", "farm", "pollen", "flower", "plant", "fruit", "food", "grow"], "stepByStep": ["Note the topic and two or three key words.", "Say the main idea first."]},
+  {"id": "q-easy-rl-2", "typeId": "RL", "stage": 2, "difficulty": "easy", "mode": "speaking", "prompt": "Listen, then retell what you heard in your own words.", "audioText": "Sleep helps us remember what we learn. While we sleep, the brain organises new information from the day. Students who sleep well before a test usually remember more than students who stay up all night.", "modelAnswer": "The speaker explains that sleep helps memory because the brain organises information. Students who sleep well remember more in tests.", "keywords": ["sleep", "remember", "brain", "information", "learn", "student", "test", "night"], "stepByStep": ["Note the topic and two or three key words.", "Say the main idea first."]},
+  {"id": "q-easy-sgd-1", "typeId": "SGD", "stage": 2, "difficulty": "easy", "mode": "speaking", "prompt": "Listen to the discussion, then summarise it in your own words.", "audioText": "Anna: I think our group project should be about recycling. Ben: Good idea. We could survey students about what they throw away. Chloe: And we can make a poster to show the results. Anna: Great, let's start the survey on Monday.", "modelAnswer": "Three students discuss their group project. They choose recycling, plan to survey students and make a poster of the results, and will start on Monday.", "keywords": ["group", "project", "recycling", "survey", "student", "poster", "result", "monday"], "stepByStep": ["Say the topic of the discussion.", "Mention each speaker's point and the decision."]},
+  {"id": "q-easy-sgd-2", "typeId": "SGD", "stage": 2, "difficulty": "easy", "mode": "speaking", "prompt": "Listen to the discussion, then summarise it in your own words.", "audioText": "Tom: The library is too noisy in the afternoon. Sara: Maybe there could be a quiet room for people who need to focus. Lee: Or group work could move to the second floor. Tom: Let's suggest both ideas to the librarian.", "modelAnswer": "The students discuss noise in the library. They suggest a quiet room and moving group work to the second floor, and will tell the librarian.", "keywords": ["library", "noisy", "quiet", "room", "group", "floor", "suggest", "librarian"], "stepByStep": ["Say the problem first.", "Then give both ideas and the decision."]},
+  {"id": "q-easy-rts-1", "typeId": "RTS", "stage": 2, "difficulty": "easy", "mode": "speaking", "prompt": "Listen to the situation and respond in up to 40 seconds.", "audioText": "You will be late for a meeting with your classmate because your bus has broken down. Call your classmate and explain.", "modelAnswer": "Hi, I'm really sorry, but my bus has broken down, so I will be late for our meeting. I should arrive in about twenty minutes. Could you start without me?", "keywords": ["sorry", "bus", "broke", "late", "meeting", "minutes", "arrive"], "stepByStep": ["Greet and apologise.", "Give the reason and a solution."]},
+  {"id": "q-easy-rts-2", "typeId": "RTS", "stage": 2, "difficulty": "easy", "mode": "speaking", "prompt": "Listen to the situation and respond in up to 40 seconds.", "audioText": "You want to borrow your friend's lecture notes because you were sick yesterday. Ask your friend politely.", "modelAnswer": "Hi, I was sick yesterday and missed the lecture. Could I please borrow your notes? I will return them tomorrow. Thank you so much.", "keywords": ["sick", "yesterday", "lecture", "borrow", "notes", "please", "return", "thank"], "stepByStep": ["Explain why.", "Ask politely and say when you will return them."]},
+  {"id": "q-easy-swt-1", "typeId": "SWT", "stage": 2, "difficulty": "easy", "mode": "writing", "prompt": "Read the passage and summarise it in one sentence (5 to 75 words).", "passage": "Walking is one of the easiest forms of exercise. It needs no special equipment, costs nothing and can be done almost anywhere. Doctors say that thirty minutes of walking a day can improve heart health and mood.", "modelAnswer": "Walking is an easy and free exercise that can be done almost anywhere and can improve heart health and mood.", "keywords": ["walking", "exercise", "free", "anywhere", "heart", "health", "mood"], "minWords": 12, "stepByStep": ["Combine the main points with linking words.", "Use one capital letter and one full stop."]},
+  {"id": "q-easy-swt-2", "typeId": "SWT", "stage": 2, "difficulty": "easy", "mode": "writing", "prompt": "Read the passage and summarise it in one sentence (5 to 75 words).", "passage": "Many schools now grow vegetables in small gardens. Children learn where food comes from and are often more willing to eat vegetables they have grown themselves. Teachers also use the gardens for science lessons.", "modelAnswer": "School gardens teach children where food comes from, encourage them to eat vegetables and support science lessons.", "keywords": ["school", "garden", "children", "food", "vegetable", "science"], "minWords": 12, "stepByStep": ["Combine the main points with linking words.", "Use one capital letter and one full stop."]},
+  {"id": "q-easy-we-1", "typeId": "WE", "stage": 2, "difficulty": "easy", "mode": "writing", "prompt": "Write a short essay on the question below. For this easy practice, aim for at least 50 words.", "questionStem": "Do you prefer to study alone or with friends? Give reasons and an example.", "modelAnswer": "I prefer to study alone because I can concentrate and choose my own speed. For example, when I prepare for a test, I read quietly and repeat difficult parts. However, studying with friends is helpful for discussing ideas. In conclusion, studying alone works best for me, but group study is useful sometimes.", "keywords": ["study", "alone", "friend", "because", "example", "conclusion", "however"], "minWords": 50, "stepByStep": ["Introduction, one or two reasons, an example, conclusion.", "Leave a minute to check spelling."]},
+  {"id": "q-easy-we-2", "typeId": "WE", "stage": 2, "difficulty": "easy", "mode": "writing", "prompt": "Write a short essay on the question below. For this easy practice, aim for at least 50 words.", "questionStem": "Is it better to live in a city or in the countryside? Give reasons and an example.", "modelAnswer": "I believe living in a city is better because there are more jobs, schools and services. For example, people can travel by bus or train to work. However, the countryside is quieter and has cleaner air. In conclusion, I would choose the city for its opportunities.", "keywords": ["city", "countryside", "because", "example", "job", "however", "conclusion"], "minWords": 50, "stepByStep": ["Introduction, one or two reasons, an example, conclusion.", "Leave a minute to check spelling."]},
+  {"id": "q-easy-sst-1", "typeId": "SST", "stage": 2, "difficulty": "easy", "mode": "writing", "prompt": "Listen, then write a short summary of 20 to 70 words.", "audioText": "Public parks bring many benefits to cities. They give people a place to exercise and relax. Trees in parks also clean the air and keep the area cooler in summer. For these reasons, planners try to protect green spaces.", "modelAnswer": "The speaker explains that public parks help cities by giving people places to exercise and relax, cleaning the air and cooling the area, so planners try to protect them.", "keywords": ["park", "city", "exercise", "relax", "tree", "air", "cool", "protect"], "minWords": 20, "stepByStep": ["Note key words while listening.", "Write the main idea and two supporting points."]},
+  {"id": "q-easy-sst-2", "typeId": "SST", "stage": 2, "difficulty": "easy", "mode": "writing", "prompt": "Listen, then write a short summary of 20 to 70 words.", "audioText": "Learning a second language has several advantages. It helps people communicate when they travel. It can also improve job opportunities. Some researchers believe that it keeps the brain active as we grow older.", "modelAnswer": "The speaker says learning a second language helps with communication while travelling, improves job opportunities and may keep the brain active in older age.", "keywords": ["language", "communicate", "travel", "job", "opportunit", "brain", "active", "older"], "minWords": 20, "stepByStep": ["Note key words while listening.", "Write the main idea and two supporting points."]},
+  {"id": "q-easy-wfd-1", "typeId": "WFD", "stage": 2, "difficulty": "easy", "mode": "writing", "prompt": "Type the sentence exactly as you hear it.", "audioText": "The class starts at nine o'clock tomorrow.", "modelAnswer": "The class starts at nine o'clock tomorrow.", "stepByStep": ["Type the first words immediately.", "Check spelling, capital letter and full stop."]},
+  {"id": "q-easy-wfd-2", "typeId": "WFD", "stage": 2, "difficulty": "easy", "mode": "writing", "prompt": "Type the sentence exactly as you hear it.", "audioText": "Students can borrow books from the library.", "modelAnswer": "Students can borrow books from the library.", "stepByStep": ["Type the first words immediately.", "Check spelling, capital letter and full stop."]},
+  {"id": "q-easy-fib-rw-1", "typeId": "FIB_RW", "stage": 2, "difficulty": "easy", "mode": "fib_dropdown", "prompt": "Choose the best word for each blank.", "segments": ["Plants need sunlight and ", {"blankId": 0, "answer": "water", "options": ["noise", "paper", "water"], "whyWrong": "\"water\" is the word that fits this sentence."}, " to grow. Farmers often ", {"blankId": 1, "answer": "add", "options": ["add", "read", "sing"], "whyWrong": "\"add\" is the word that fits this sentence."}, " fertiliser to make the soil richer."], "stepByStep": ["Read the whole sentence before choosing."]},
+  {"id": "q-easy-fib-rw-2", "typeId": "FIB_RW", "stage": 2, "difficulty": "easy", "mode": "fib_dropdown", "prompt": "Choose the best word for each blank.", "segments": ["Many people ", {"blankId": 0, "answer": "travel", "options": ["boil", "print", "travel"], "whyWrong": "\"travel\" is the word that fits this sentence."}, " to work by train because it is ", {"blankId": 1, "answer": "faster", "options": ["faster", "hungrier", "louder"], "whyWrong": "\"faster\" is the word that fits this sentence."}, " than driving in heavy traffic."], "stepByStep": ["Read the whole sentence before choosing."]},
+  {"id": "q-easy-fib-r-1", "typeId": "FIB_R", "stage": 2, "difficulty": "easy", "mode": "fib_drag", "prompt": "Drag the words into the blanks (or click a word, then a blank).", "segments": ["The museum is open every ", {"blankId": 0, "answer": "day"}, " except Monday. Tickets are ", {"blankId": 1, "answer": "free"}, " for children, but adults must ", {"blankId": 2, "answer": "pay"}, " a small fee."], "wordBank": ["day", "free", "green", "pay", "sleep"], "stepByStep": ["Check the grammar around each blank."]},
+  {"id": "q-easy-fib-r-2", "typeId": "FIB_R", "stage": 2, "difficulty": "easy", "mode": "fib_drag", "prompt": "Drag the words into the blanks (or click a word, then a blank).", "segments": ["Exercise is good for your ", {"blankId": 0, "answer": "health"}, ". Even a short walk can ", {"blankId": 1, "answer": "reduce"}, " stress and help you sleep ", {"blankId": 2, "answer": "better"}, "."], "wordBank": ["better", "health", "reduce", "slowly", "table"], "stepByStep": ["Check the grammar around each blank."]},
+  {"id": "q-easy-fib-l-1", "typeId": "FIB_L", "stage": 2, "difficulty": "easy", "mode": "fib_type", "prompt": "Listen and type the missing words into the blanks.", "segments": ["The meeting will be held in the main ", {"blankId": 0, "answer": "hall"}, " on Friday. Please bring your student ", {"blankId": 1, "answer": "card"}, " and arrive ten ", {"blankId": 2, "answer": "minutes"}, " early."], "audioText": "The meeting will be held in the main hall on Friday. Please bring your student card and arrive ten minutes early.", "stepByStep": ["Follow the text while you listen.", "Check spelling."]},
+  {"id": "q-easy-fib-l-2", "typeId": "FIB_L", "stage": 2, "difficulty": "easy", "mode": "fib_type", "prompt": "Listen and type the missing words into the blanks.", "segments": ["Our new course teaches basic ", {"blankId": 0, "answer": "cooking"}, " skills. Each lesson lasts two ", {"blankId": 1, "answer": "hours"}, ", and all the ", {"blankId": 2, "answer": "food"}, " is provided."], "audioText": "Our new course teaches basic cooking skills. Each lesson lasts two hours, and all the food is provided.", "stepByStep": ["Follow the text while you listen.", "Check spelling."]},
+  {"id": "q-easy-ro-1", "typeId": "RO", "stage": 2, "difficulty": "easy", "mode": "reorder", "prompt": "Put the sentences in the correct order.", "items": [{"id": "C", "text": "There, she practised simple dishes with a chef."}, {"id": "A", "text": "Maria wanted to learn how to cook."}, {"id": "D", "text": "Now she cooks dinner for her family every Sunday."}, {"id": "B", "text": "First, she joined a weekend class."}], "correctOrder": ["A", "B", "C", "D"], "stepByStep": ["Follow the linking words: First, There, Now."]},
+  {"id": "q-easy-ro-2", "typeId": "RO", "stage": 2, "difficulty": "easy", "mode": "reorder", "prompt": "Put the sentences in the correct order.", "items": [{"id": "C", "text": "These pieces are then mixed with water to make pulp."}, {"id": "A", "text": "Paper is made from trees."}, {"id": "D", "text": "Finally, the pulp is pressed and dried into sheets."}, {"id": "B", "text": "The trees are cut into small pieces."}], "correctOrder": ["A", "B", "C", "D"], "stepByStep": ["Follow the linking words: The trees, These pieces, Finally."]},
+  {"id": "q-easy-mcq-m-r-1", "typeId": "MCQ_M_R", "stage": 2, "difficulty": "easy", "mode": "mcq_multiple", "prompt": "Read the text and select all the correct answers.", "questionStem": "What does the text say about the new sports centre?", "options": ["It has a swimming pool.", "It is free for everyone.", "It opens at 6 a.m.", "It sells cars."], "correctIndices": [0, 2], "whyWrongMap": {"1": "The text or recording does not say this.", "3": "The text or recording does not say this."}, "stepByStep": ["Choose only what is clearly stated. Wrong choices lose points."], "passage": "The new sports centre has a swimming pool and a gym. It opens at 6 a.m. every day. Students pay half price."},
+  {"id": "q-easy-mcq-m-r-2", "typeId": "MCQ_M_R", "stage": 2, "difficulty": "easy", "mode": "mcq_multiple", "prompt": "Read the text and select all the correct answers.", "questionStem": "Why do people like cycling, according to the text?", "options": ["It is cheap.", "It needs a driving licence.", "It uses a lot of petrol.", "It is good exercise."], "correctIndices": [0, 3], "whyWrongMap": {"1": "The text or recording does not say this.", "2": "The text or recording does not say this."}, "stepByStep": ["Choose only what is clearly stated. Wrong choices lose points."], "passage": "Many people choose to cycle because it is cheap and keeps them fit. It also causes no air pollution."},
+  {"id": "q-easy-mcq-m-l-1", "typeId": "MCQ_M_L", "stage": 2, "difficulty": "easy", "mode": "mcq_multiple", "prompt": "Listen and select all the correct answers.", "questionStem": "What will students need for the field trip?", "options": ["A raincoat", "A laptop", "A packed lunch", "A passport"], "correctIndices": [0, 2], "whyWrongMap": {"1": "The text or recording does not say this.", "3": "The text or recording does not say this."}, "stepByStep": ["Choose only what is clearly stated. Wrong choices lose points."], "audioText": "For tomorrow's field trip, please bring a raincoat and a packed lunch. The bus leaves at eight."},
+  {"id": "q-easy-mcq-m-l-2", "typeId": "MCQ_M_L", "stage": 2, "difficulty": "easy", "mode": "mcq_multiple", "prompt": "Listen and select all the correct answers.", "questionStem": "What can people do at the community centre?", "options": ["Learn to paint", "Buy a house", "Join a dance class", "Repair planes"], "correctIndices": [0, 2], "whyWrongMap": {"1": "The text or recording does not say this.", "3": "The text or recording does not say this."}, "stepByStep": ["Choose only what is clearly stated. Wrong choices lose points."], "audioText": "This month the community centre is offering painting lessons and a dance class for beginners."},
+  {"id": "q-easy-hcs-1", "typeId": "HCS", "stage": 2, "difficulty": "easy", "mode": "mcq_single", "prompt": "Listen and choose the summary that best matches the recording.", "audioText": "The college caf\u00e9 will now open on Saturdays. It will serve breakfast and lunch from eight until two, and prices will stay the same.", "options": ["The caf\u00e9 will open on Saturdays for breakfast and lunch without raising prices.", "The caf\u00e9 will close on weekends to save money.", "The caf\u00e9 is moving to a new building and raising its prices."], "correctIndex": 0, "stepByStep": ["Pick the option that covers the whole recording."], "whyWrongMap": {"1": "This does not match the recording.", "2": "This does not match the recording."}},
+  {"id": "q-easy-hcs-2", "typeId": "HCS", "stage": 2, "difficulty": "easy", "mode": "mcq_single", "prompt": "Listen and choose the summary that best matches the recording.", "audioText": "Turning off lights and computers when you leave a room is a simple way to save energy. If everyone does it, the university can cut its electricity bill.", "options": ["Switching off equipment is an easy way to save energy and money.", "The university plans to buy many new computers.", "Students should study with the lights off."], "correctIndex": 0, "stepByStep": ["Pick the option that covers the whole recording."], "whyWrongMap": {"1": "This does not match the recording.", "2": "This does not match the recording."}}
+);
+
 // ============================================================================
 // VOICE ENGINE & AUDIO PLAYER
 // ============================================================================
@@ -1612,47 +1650,48 @@ When the student asks for a video or lesson, work out which one from their words
 
   // Non-repeating random question selector with Speaking-first & Video-first Writing
   const pickNextQuestion = (forceStage = currentStage, specificTypeId = null, previewOnly = false) => {
-    const watchedVideoIds = new Set([...completedOverviewIds, ...completedStage2Videos]);
-    let pool = QUESTION_BANK.filter((q) => {
+    // Only easy questions until every Stage 1 overview video is watched, even if Stage 2 was unlocked early
+    const easyOnly = forceStage === 1 || (stage2UnlockedManual && completedOverviewIds.length < STAGE_1_OVERVIEW_VIDEOS.length);
+    const watched = new Set([...completedOverviewIds, ...completedStage2Videos]);
+    const level = QUESTION_BANK.filter((q) => !easyOnly || q.difficulty === "easy");
+    let pool = level.filter((q) => {
       if (specificTypeId) return q.typeId === specificTypeId;
-      if (forceStage === 1) return q.stage === 1;
+      if (easyOnly) return true;
       const meta = PTE_QUESTION_TYPES.find((t) => t.id === q.typeId);
-      if (meta?.skill === "Writing") {
-        return watchedVideoIds.has(`tips-${q.typeId}`) || watchedVideoIds.has(`int-${q.typeId}`);
-      }
-      return true;
+      return meta?.skill !== "Writing" || watched.has(`tips-${q.typeId}`) || watched.has(`int-${q.typeId}`);
     });
-    if (pool.length === 0) pool = QUESTION_BANK.filter((q) => q.stage === 1);
+    if (!pool.length) pool = level;
 
+    const seen = seenQuestionIdsRef.current; // oldest first
     const currentId = activePractice?.question?.id;
-    let unseen = pool.filter((q) => !seenQuestionIdsRef.current.includes(q.id) && q.id !== currentId);
-    // This task type is used up: take a new question of another type before repeating one
-    if (unseen.length === 0 && specificTypeId) {
-      unseen = QUESTION_BANK.filter((q) => !seenQuestionIdsRef.current.includes(q.id) && q.id !== currentId && (forceStage !== 1 || q.stage === 1));
+    const lastType = activePractice?.question?.typeId || QUESTION_BANK.find((q) => q.id === seen[seen.length - 1])?.typeId;
+    const hasAudio = (typeId) => QUESTION_BANK.some((q) => q.typeId === typeId && q.audioText);
+    const shownAt = {};
+    seen.forEach((id, i) => {
+      const q = QUESTION_BANK.find((x) => x.id === id);
+      if (q) shownAt[q.typeId] = i;
+    });
+    let types = [...new Set(pool.map((q) => q.typeId))];
+    if (types.length > 1) types = types.filter((t) => t !== lastType);
+    // Task types not shown yet come first, then the ones shown longest ago
+    const fresh = types.filter((t) => shownAt[t] === undefined);
+    let choices = fresh.length ? fresh : [...types].sort((x, y) => shownAt[x] - shownAt[y]).slice(0, 6);
+    // Alternate between listening and non-listening questions when possible
+    if (lastType) {
+      const other = choices.filter((t) => hasAudio(t) !== hasAudio(lastType));
+      if (other.length) choices = other;
     }
-    if (unseen.length === 0) {
-      const poolIds = new Set(pool.map((q) => q.id));
-      seenQuestionIdsRef.current = seenQuestionIdsRef.current.filter((id) => !poolIds.has(id));
-      unseen = pool.filter((q) => q.id !== currentId);
-      if (unseen.length === 0) unseen = pool;
-    }
-
-    if (forceStage === 2 && !specificTypeId) {
-      const speakingUnseen = unseen.filter((q) => PTE_QUESTION_TYPES.find((t) => t.id === q.typeId)?.skill === "Speaking");
-      if (speakingUnseen.length > 0) unseen = speakingUnseen;
-    }
-
-    const lastType = activePractice?.question?.typeId;
-    const mixed = unseen.filter((q) => q.typeId !== lastType);
-    const from = mixed.length ? mixed : unseen;
-    const type = pickOne([...new Set(from.map((q) => q.typeId))]);
-    const chosen = pickOne(from.filter((q) => q.typeId === type));
-    if (!previewOnly) {
-      const updated = [...new Set([...seenQuestionIdsRef.current, chosen.id])];
-      seenQuestionIdsRef.current = updated;
-      setSeenQuestionIds(updated);
-    }
+    const type = pickOne(choices);
+    const ofType = pool.filter((q) => q.typeId === type);
+    const unseen = ofType.filter((q) => !seen.includes(q.id) && q.id !== currentId);
+    const chosen = unseen.length ? pickOne(unseen) : [...ofType].sort((x, y) => seen.indexOf(x.id) - seen.indexOf(y.id))[0];
+    if (!previewOnly) markSeen(chosen.id);
     return chosen;
+  };
+
+  const markSeen = (id) => {
+    seenQuestionIdsRef.current = [...seenQuestionIdsRef.current.filter((x) => x !== id), id];
+    setSeenQuestionIds(seenQuestionIdsRef.current);
   };
 
   const shuffleOptions = (q) => {
@@ -1673,10 +1712,7 @@ When the student asks for a video or lesson, work out which one from their words
 
   const launchPracticeQuestion = (picked) => {
     // A question counts as seen when it is opened, including ones prepared earlier as a preview
-    if (!seenQuestionIdsRef.current.includes(picked.id)) {
-      seenQuestionIdsRef.current = [...seenQuestionIdsRef.current, picked.id];
-      setSeenQuestionIds(seenQuestionIdsRef.current);
-    }
+    markSeen(picked.id);
     const question = shuffleOptions(QUESTION_BANK.find((q) => q.id === picked.id) || picked);
     stopAllAudio();
     discardRecording();
@@ -1770,7 +1806,7 @@ When the student asks for a video or lesson, work out which one from their words
       setCompletedStage2Videos((prev) => [...prev, videoItem.id]);
     }
     const nowStage2 = updatedOverview.length >= STAGE_1_OVERVIEW_VIDEOS.length || stage2UnlockedManual;
-    const effectiveStage = nowStage2 ? 2 : 1;
+    const effectiveStage = updatedOverview.length >= STAGE_1_OVERVIEW_VIDEOS.length ? 2 : 1;
     const targetTypeId = videoItem.typeId && QUESTION_BANK.some((q) => q.typeId === videoItem.typeId) ? videoItem.typeId : null;
     const nextQuestion = pickNextQuestion(effectiveStage, targetTypeId);
     const typeMeta = PTE_QUESTION_TYPES.find((t) => t.id === nextQuestion.typeId);
@@ -1913,6 +1949,28 @@ When the student asks for a video or lesson, work out which one from their words
       targetSummary = blanks.map((b) => `#${b.blankId + 1}: ${b.answer}`).join(" | ");
       whyWrong = isCorrect ? "All inline collocations and grammar choices are accurate." : wrongDetails.join(" ");
       skillBreakdown = [{ label: "Reading & Writing", value: `${correctBlanks}/${blanks.length} Blanks` }];
+    } else if (question.mode === "fib_type") {
+      const blanks = question.segments.filter((s) => typeof s === "object");
+      const right = blanks.filter((b) => (dropdownAnswers[b.blankId] || "").trim().toLowerCase() === b.answer.toLowerCase()).length;
+      scorePercent = Math.round((right / blanks.length) * 100);
+      isCorrect = right === blanks.length;
+      userSummary = blanks.map((b) => `#${b.blankId + 1}: ${dropdownAnswers[b.blankId] || "—"}`).join(" | ");
+      targetSummary = blanks.map((b) => `#${b.blankId + 1}: ${b.answer}`).join(" | ");
+      whyWrong = isCorrect ? "Every missing word is spelled correctly." : `You typed ${right}/${blanks.length} words correctly. Check spelling and word endings.`;
+      skillBreakdown = [{ label: "Listening & Writing", value: `${right}/${blanks.length} Blanks` }];
+    } else if (question.keywords) {
+      // Open answers: key ideas covered (and length for writing), not word-for-word matching
+      const text = (question.mode === "speaking" ? spokenTranscript : textAnswer).trim();
+      const count = text.split(/\s+/).filter(Boolean).length;
+      const hits = question.keywords.filter((k) => new RegExp(`\\b${k}`, "i").test(text)).length;
+      const coverage = Math.min(1, hits / Math.ceil(question.keywords.length * 0.7));
+      const length = question.minWords ? Math.min(1, count / question.minWords) : 1;
+      scorePercent = Math.round(coverage * length * 100);
+      isCorrect = scorePercent >= 70;
+      userSummary = text || "(Empty response)";
+      targetSummary = question.modelAnswer;
+      whyWrong = `You covered ${hits} of ${question.keywords.length} key ideas${question.minWords ? ` in ${count} words (aim for at least ${question.minWords})` : ""}. This practice score checks key words only, not grammar or pronunciation.`;
+      skillBreakdown = [{ label: "Key Ideas", value: `${hits}/${question.keywords.length}` }];
     } else if (question.mode === "fib_drag") {
       const blanks = question.segments.filter((s) => typeof s === "object");
       let correctBlanks = 0;
@@ -2041,7 +2099,7 @@ When the student asks for a video or lesson, work out which one from their words
       const prog = getNextProgressionVideo(completedStage2Videos);
       followUpVideo = prog.video;
       const playableTypeId = QUESTION_BANK.some((q) => q.typeId === prog.nextType.id) ? prog.nextType.id : null;
-      nextPracticeCandidate = pickNextQuestion(2, playableTypeId, true);
+      nextPracticeCandidate = pickNextQuestion(2, nextOverview ? null : playableTypeId, true);
     }
 
     const nextStepTurn = {
@@ -2734,6 +2792,17 @@ When the student asks for a video or lesson, work out which one from their words
                         title: activePractice.question.typeId === "SMW" ? "Question audio (ends with a beep)" : "Question audio"
                       }),
                     activePractice.question.passage && React.createElement("div", { className: "p-4 rounded-[22px] bg-[#F8F6F0] border border-[#212531]/10 text-sm text-[#212531] leading-relaxed" }, activePractice.question.passage),
+                    activePractice.question.image && React.createElement("img", { src: activePractice.question.image, alt: activePractice.question.imageAlt, className: "w-full max-w-md mx-auto rounded-[22px] border border-[#212531]/10" }),
+                    activePractice.question.mode === "fib_type" &&
+                      React.createElement("div", { className: "p-5 rounded-[22px] bg-[#F8F6F0] border border-[#212531]/10 text-base text-[#212531] leading-10" },
+                        activePractice.question.segments.map((seg, idx) => typeof seg === "string"
+                          ? React.createElement("span", { key: `ty-text-${idx}` }, seg)
+                          : React.createElement("input", {
+                              key: `ty-blank-${seg.blankId}`, type: "text", disabled: activePractice.submitted, autoComplete: "off", spellCheck: false,
+                              "aria-label": `Blank ${seg.blankId + 1}`, value: dropdownAnswers[seg.blankId] || "",
+                              onChange: (e) => setDropdownAnswers((prev) => ({ ...prev, [seg.blankId]: e.target.value })),
+                              className: "mx-1.5 px-3 py-1 w-32 rounded-full border border-[#212531]/25 bg-white text-sm font-semibold text-[#212531] focus:outline-none focus:border-[#CA8BF6]"
+                            }))),
                     activePractice.question.questionStem && React.createElement("p", { className: "text-sm font-bold text-[#212531]" }, activePractice.question.questionStem),
                     activePractice.question.readingText && React.createElement("div", { className: "p-5 rounded-[22px] bg-[#F8F6F0] border border-[#212531]/10 text-base font-medium text-[#212531] leading-relaxed" }, activePractice.question.readingText),
 
